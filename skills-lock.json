@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "skills": {
+    "esp32-debugging": {
+      "source": "laurigates/mcu-tinkering-lab",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/esp32-debugging/SKILL.md",
+      "computedHash": "8b9eb7c47451bc4550d3a43d541eb142338010e4a7eba2dcdbb5041c8b25e7f8"
+    },
+    "esp32-firmware-engineer": {
+      "source": "adamlipecz/esp32-firmware-engineer-skill",
+      "sourceType": "github",
+      "skillPath": "esp32-firmware-engineer/SKILL.md",
+      "computedHash": "da319374f43f197620eceabc721aa0de3f34042fe49532c6f876e9bfbbebc276"
+    },
+    "lvgl-integration": {
+      "source": "easyzoom/aix-skills",
+      "sourceType": "github",
+      "skillPath": "skills/lvgl-integration/SKILL.md",
+      "computedHash": "bcb679ea0593928710b5441833f74f077d7530a4b16ef27eedb1c77dbbc70f3b"
+    },
+    "lvgl-v9": {
+      "source": "lordofthesticks0/lvgl-v9-skill",
+      "sourceType": "github",
+      "skillPath": "skills/lvgl-v9/SKILL.md",
+      "computedHash": "2f14ee1eafde6833095309787e3ad046d77cf3d9fd0134be565caa11d9b7a5b9"
+    }
+  }
+}
