@@ -19,6 +19,10 @@ polls every couple of seconds.  Everything is stdlib, and nothing needs root:
 The endpoint is deliberately a cache: sampling happens on a fixed tick and a
 request only serialises the last sample, so the board's 2 s poll never waits on
 `top`.
+
+It has no authentication and listens on every interface by default, because the
+panel on the LAN is the only client. Bind `--host 127.0.0.1` if the network is
+not trusted.
 """
 
 import argparse
@@ -194,6 +198,7 @@ class Procs(threading.Thread):
 
     def run(self):
         while not self._stop.is_set():
+            started = time.monotonic()
             text = run(
                 [
                     "top",
@@ -214,7 +219,10 @@ class Procs(threading.Thread):
             if rows:
                 with self._lock:
                     self.rows, self.total = rows, total
-            self._stop.wait(PROC_INTERVAL)
+            # top takes a couple of seconds; waiting the full interval after it
+            # would put the table 6 s behind the panel.
+            elapsed = time.monotonic() - started
+            self._stop.wait(max(0.2, PROC_INTERVAL - elapsed))
 
 
 # ---------------------------------------------------------------------------
@@ -530,20 +538,35 @@ def main(argv=None):
     httpd = ThreadingHTTPServer((args.host, args.port), handler)
     httpd.daemon_threads = True
 
-    def shutdown(*_):
+    stop = threading.Event()
+
+    def request_stop(*_):
+        # Only set the flag here: BaseServer.shutdown() blocks until
+        # serve_forever() returns, so it cannot be called from a signal handler
+        # running on the thread that is inside serve_forever().
+        stop.set()
+
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
+
+    server = threading.Thread(
+        target=httpd.serve_forever,
+        kwargs={"poll_interval": 0.5},
+        name="http",
+        daemon=True,
+    )
+    server.start()
+
+    print("macmon serving http://%s:%d/metrics.json (interval %.1fs)" % (args.host, args.port, args.interval))
+    try:
+        while not stop.wait(0.5):
+            pass
+    finally:
         macmon_pipe.stop()
         procs.stop()
         sampler.stop()
         httpd.shutdown()
-
-    signal.signal(signal.SIGTERM, shutdown)
-    signal.signal(signal.SIGINT, shutdown)
-
-    print("macmon serving http://%s:%d/metrics.json (interval %.1fs)" % (args.host, args.port, args.interval))
-    try:
-        httpd.serve_forever(poll_interval=0.5)
-    finally:
-        shutdown()
+        server.join(timeout=2)
     return 0
 
 

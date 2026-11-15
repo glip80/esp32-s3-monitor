@@ -9,6 +9,7 @@
 #include "mac_poll.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cJSON.h"
@@ -30,10 +31,8 @@ typedef struct {
     size_t len;
 } response_t;
 
-static char *s_body;             /* PSRAM when available */
-static mac_snapshot_t *s_tmp;    /* PSRAM when available */
-static mac_snapshot_t s_fallback_tmp;
-static char s_fallback_body[BODY_MAX];
+static char *s_body;          /* PSRAM when available, internal RAM otherwise */
+static mac_snapshot_t *s_tmp; /* PSRAM when available, internal RAM otherwise */
 
 static esp_err_t on_http_event(esp_http_client_event_t *evt)
 {
@@ -282,13 +281,22 @@ esp_err_t mac_poll_start(void)
     s_body = heap_caps_malloc(BODY_MAX, MALLOC_CAP_SPIRAM);
     s_tmp = heap_caps_malloc(sizeof(mac_snapshot_t), MALLOC_CAP_SPIRAM);
     if (s_body == NULL || s_tmp == NULL) {
-        ESP_LOGW(TAG, "no PSRAM for the poll buffers, using internal RAM");
+        ESP_LOGW(TAG, "no PSRAM for the poll buffers, trying internal RAM");
         if (s_body == NULL) {
-            s_body = s_fallback_body;
+            s_body = heap_caps_malloc(BODY_MAX, MALLOC_CAP_INTERNAL);
         }
         if (s_tmp == NULL) {
-            s_tmp = &s_fallback_tmp;
+            s_tmp = heap_caps_malloc(sizeof(mac_snapshot_t), MALLOC_CAP_INTERNAL);
         }
+    }
+    if (s_body == NULL || s_tmp == NULL) {
+        ESP_LOGE(TAG, "no memory for the poll buffers (internal %u B free)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        free(s_body);
+        free(s_tmp);
+        s_body = NULL;
+        s_tmp = NULL;
+        return ESP_ERR_NO_MEM;
     }
 
     if (xTaskCreate(poll_task, "mac_poll", STACK_SIZE, NULL, 3, NULL) != pdPASS) {

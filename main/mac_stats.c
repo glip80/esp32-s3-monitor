@@ -56,12 +56,14 @@ void mac_stats_publish(const mac_snapshot_t *s)
     const uint16_t head = s_snapshot.hist_head;
     const uint16_t count = s_snapshot.hist_count;
     const uint32_t ok = s_snapshot.poll_ok;
+    const uint32_t fail = s_snapshot.poll_fail;
 
     memcpy(&s_snapshot, s, sizeof(s_snapshot));
 
     s_snapshot.hist_head = head;
     s_snapshot.hist_count = count;
     s_snapshot.poll_ok = ok + 1;
+    s_snapshot.poll_fail = fail;
     s_snapshot.valid = true;
     s_snapshot.stamp_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
 
@@ -85,33 +87,4 @@ void mac_stats_invalidate(void)
     s_snapshot.valid = false;
     s_snapshot.poll_fail++;
     mac_stats_unlock();
-}
-
-uint16_t mac_stats_cpu_history(float *out, uint16_t max)
-{
-    if (s_lock == NULL || out == NULL || max == 0) {
-        return 0;
-    }
-
-    mac_stats_lock();
-    const uint16_t count = s_snapshot.hist_count;
-    const uint16_t head = s_snapshot.hist_head;
-    const uint16_t start = (count == MAC_HISTORY) ? head : 0;
-    uint16_t n = 0;
-    for (uint16_t i = 0; i < count && n < max; i++) {
-        out[n++] = s_snapshot.cpu_hist[(start + i) % MAC_HISTORY];
-    }
-    mac_stats_unlock();
-    return n;
-}
-
-uint32_t mac_stats_stamp_ms(void)
-{
-    if (s_lock == NULL) {
-        return 0;
-    }
-    mac_stats_lock();
-    const uint32_t stamp = s_snapshot.stamp_ms;
-    mac_stats_unlock();
-    return stamp;
 }

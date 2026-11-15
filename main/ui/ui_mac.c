@@ -36,6 +36,7 @@
 #define C_NET     lv_color_hex(0x79C0FF)
 #define C_DSK     lv_color_hex(0xFFA657)
 #define C_PROC    lv_color_hex(0xFFA657)
+#define C_CACHE   lv_color_hex(0x2F4F66)
 #define C_OK      lv_color_hex(0x3FB950)
 #define C_WARN    lv_color_hex(0xD29922)
 #define C_ERR     lv_color_hex(0xF85149)
@@ -114,6 +115,11 @@ static void text(lv_layer_t *l, const lv_font_t *font, lv_color_t color, int x, 
     d.font = font;
     d.color = color;
     d.text = s;
+    /* The label is a queued draw task: it runs after this callback returns, so
+       LVGL must own a copy. text_length is bytes, and lv_strndup(text, 0)
+       would copy nothing, hence the explicit length. */
+    d.text_length = (uint32_t)strlen(s);
+    d.text_local = 1;
     d.align = align;
     lv_draw_label(l, &d, &a);
 }
@@ -319,14 +325,17 @@ static void draw_mem(lv_layer_t *l, const mac_snapshot_t *s)
     const int bw = MEM_W - 16;
     int bx_cur = bx;
     const int by = MEM_Y + 30;
+    /* Used first (app + wired + compressed, the figure in the headline), then
+       the reclaimable cache as a dim tail, so the bright part of the bar agrees
+       with the percentage. */
     const struct {
         float kb;
         lv_color_t color;
     } seg[] = {
         {s->mem.app_kb, C_MEM},
-        {s->mem.cached_kb, C_NET},
         {s->mem.wired_kb, C_WARN},
         {s->mem.comp_kb, C_ERR},
+        {s->mem.cached_kb, C_CACHE},
     };
     rect(l, bx, by, bw, 10, C_TRACK, 2);
     for (size_t i = 0; i < sizeof(seg) / sizeof(seg[0]); i++) {
@@ -390,7 +399,8 @@ static void draw_gpu(lv_layer_t *l, const mac_snapshot_t *s)
     kv(l, GPU_X + 8 + (GPU_W - 20) / 2, GPU_Y + 58, (GPU_W - 20) / 2, "pkg", buf, C_TEXT);
 }
 
-static void draw_net(lv_layer_t *l, const mac_snapshot_t *s)
+static void draw_net(lv_layer_t *l, const mac_snapshot_t *s, const float *rx, const float *tx,
+                     uint16_t n)
 {
     char right[24];
     snprintf(right, sizeof(right), "%s", s->net.iface[0] ? s->net.iface : "");
@@ -406,8 +416,8 @@ static void draw_net(lv_layer_t *l, const mac_snapshot_t *s)
     text_right(l, &lv_font_montserrat_10, C_NET, NET_X + NET_W - 8, NET_Y + 34, 120, buf);
 
     /* Two short graphs sharing the rx/tx history. */
-    spark(l, NET_X + 8, NET_Y + 20, NET_W - 16, 12, s->rx_hist, s->hist_count, C_MEM);
-    spark(l, NET_X + 8, NET_Y + 48, NET_W - 16, 12, s->tx_hist, s->hist_count, C_NET);
+    spark(l, NET_X + 8, NET_Y + 20, NET_W - 16, 12, rx, n, C_MEM);
+    spark(l, NET_X + 8, NET_Y + 48, NET_W - 16, 12, tx, n, C_NET);
 
 }
 
@@ -494,19 +504,27 @@ static void on_draw(lv_event_t *e)
     lv_layer_t *l = lv_event_get_layer(e);
     static float hist[MAC_HISTORY];
 
+    static float rx[MAC_HISTORY];
+    static float tx[MAC_HISTORY];
+
     mac_stats_lock();
     const mac_snapshot_t *s = mac_stats_get();
     const uint16_t hist_n = s->hist_count;
+    /* The snapshot keeps the samples in a ring; every graph wants oldest
+       first, so copy through the head for all three. */
+    const uint16_t start = (hist_n == MAC_HISTORY) ? s->hist_head : 0;
     for (uint16_t i = 0; i < hist_n; i++) {
-        const uint16_t start = (hist_n == MAC_HISTORY) ? s->hist_head : 0;
-        hist[i] = s->cpu_hist[(start + i) % MAC_HISTORY];
+        const uint16_t idx = (uint16_t)((start + i) % MAC_HISTORY);
+        hist[i] = s->cpu_hist[idx];
+        rx[i] = s->rx_hist[idx];
+        tx[i] = s->tx_hist[idx];
     }
 
     draw_header(l, s);
     draw_cpu(l, s, hist, hist_n);
     draw_mem(l, s);
     draw_gpu(l, s);
-    draw_net(l, s);
+    draw_net(l, s, rx, tx, hist_n);
     draw_disk(l, s);
     draw_procs(l, s);
     mac_stats_unlock();
@@ -541,11 +559,6 @@ void ui_mac_refresh(void)
     }
     s_last_ms = now;
     lv_obj_invalidate(s_root);
-}
-
-bool ui_mac_visible(void)
-{
-    return s_visible;
 }
 
 void ui_mac_set_visible(bool on)

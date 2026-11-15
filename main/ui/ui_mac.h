@@ -24,9 +24,6 @@ lv_obj_t *ui_mac_create(lv_obj_t *parent);
 /** @brief Repaint if the view is visible, at most about once a second. */
 void ui_mac_refresh(void);
 
-/** @brief True while the view is on screen. */
-bool ui_mac_visible(void);
-
 /** @brief Show or hide the view; the dashboard's tab strip drives this. */
 void ui_mac_set_visible(bool on);
 

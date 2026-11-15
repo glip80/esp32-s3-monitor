@@ -199,6 +199,10 @@ make macmon-status           # is it up, and on which URL
 make macmon-ip               # the address the board should poll
 ```
 
+The endpoint has no authentication and listens on every interface, because the
+panel on the LAN is its only client; run it with `--host 127.0.0.1` if the
+network is not trusted.
+
 Then point the firmware at it and flash:
 
 ```sh

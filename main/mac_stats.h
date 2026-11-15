@@ -100,12 +100,6 @@ void mac_stats_publish(const mac_snapshot_t *s);
 /** @brief Mark the source dead without losing the last values. */
 void mac_stats_invalidate(void);
 
-/** @brief Copy the oldest-first CPU history; returns the sample count. */
-uint16_t mac_stats_cpu_history(float *out, uint16_t max);
-
-/** @brief Millisecond timestamp of the last good publish, 0 if never. */
-uint32_t mac_stats_stamp_ms(void);
-
 #ifdef __cplusplus
 }
 #endif
