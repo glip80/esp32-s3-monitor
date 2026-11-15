@@ -110,7 +110,10 @@ static esp_err_t api_metrics_get(httpd_req_t *req)
 static const char PAGE_HEAD[] =
     "<!doctype html><html lang=en><meta charset=utf-8>"
     "<meta name=viewport content=\"width=device-width,initial-scale=1\">"
-    "<title>ESP32-S3 monitor</title><style>"
+    "<title>";
+
+static const char PAGE_STYLE[] =
+    "</title><style>"
     ":root{color-scheme:dark}"
     "body{margin:0;background:#0e1116;color:#e6edf3;"
     "font:16px/1.5 ui-sans-serif,-apple-system,Segoe UI,Roboto,sans-serif}"
@@ -137,12 +140,13 @@ static const char PAGE_HEAD[] =
     ".bar i{display:block;height:100%;width:0;background:#4c9aff;transition:width .2s}"
     ".msg{font-size:14px;color:#7d8a99;min-height:1.5em}"
     ".msg.bad{color:#f85149}"
-    "</style><main><header><h1>ESP32-S3 MONITOR</h1><span class=muted>";
+    ".foot{margin-top:32px;padding-top:14px;border-top:1px solid #1f2630;"
+    "color:#7d8a99;font-size:13px}"
+    "</style><main><header><h1>";
 
 static const char PAGE_BODY[] =
-    "</span></header>"
-    "<div class=muted><span id=dot class=dot></span><span id=link>connecting</span></div>"
-    "<div class=grid style=\"margin-top:16px\">"
+    "</h1>"
+    "<div class=grid style=\"margin-top:18px\">"
     "<div class=card><div class=k>SOC</div><div class=v><span id=temp>--</span>"
     "<span class=u>&deg;C</span></div></div>"
     "<div class=card><div class=k>HEAP</div><div class=v><span id=heap>--</span>"
@@ -162,6 +166,8 @@ static const char PAGE_BODY[] =
     "<input id=file type=file accept=.bin>"
     "<div class=bar><i id=bar></i></div>"
     "<button id=up>Flash and reboot</button><div class=msg id=msg></div></div>"
+    "<div class=foot><span id=dot class=dot></span><span id=link>connecting</span>"
+    "<span>&nbsp;&middot;&nbsp;ESP-IDF " IDF_VER "</span></div>"
     "</main><script>"
     "const $=id=>document.getElementById(id);"
     "const num=(v,d)=>v==null?'--':Number(v).toFixed(d);"
@@ -202,17 +208,20 @@ static const char PAGE_BODY[] =
 
 static esp_err_t index_get(httpd_req_t *req)
 {
-    char head[320];
-    const esp_partition_t *running = esp_ota_get_running_partition();
-    const char *version = esp_app_get_description()->version;
-    snprintf(head, sizeof(head), "v%s &middot; %s &middot; ESP-IDF %s",
-             version, running != NULL ? running->label : "?", IDF_VER);
-
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+    /* The dashboard name is configured once and lands in the <title> and the
+       <h1>; the version line sits at the bottom next to the IP. */
     esp_err_t err = httpd_resp_sendstr_chunk(req, PAGE_HEAD);
     if (err == ESP_OK) {
-        err = httpd_resp_sendstr_chunk(req, head);
+        err = httpd_resp_sendstr_chunk(req, CONFIG_MONITOR_DASHBOARD_NAME);
+    }
+    if (err == ESP_OK) {
+        err = httpd_resp_sendstr_chunk(req, PAGE_STYLE);
+    }
+    if (err == ESP_OK) {
+        err = httpd_resp_sendstr_chunk(req, CONFIG_MONITOR_DASHBOARD_NAME);
     }
     if (err == ESP_OK) {
         err = httpd_resp_sendstr_chunk(req, PAGE_BODY);

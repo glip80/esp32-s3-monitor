@@ -9,7 +9,7 @@ ACTIVATE ?= $(HOME)/.espressif/tools/activate_idf_v5.5.6.sh
 PORT     ?=
 IDF      = source $(ACTIVATE) >/dev/null 2>&1 && idf.py -B build $(if $(PORT),-p $(PORT),)
 
-.PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports sim sim-shot
+.PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports version sim sim-shot
 
 help:
 	@echo "make build          configure and compile"
@@ -18,7 +18,8 @@ help:
 	@echo "make monitor        serial console, Ctrl+] to quit"
 	@echo "make flash-monitor  flash then open the console"
 	@echo "make ports          list serial ports with their USB IDs"
-	@echo "make menuconfig     configure Wi-Fi and the optional remote endpoint"
+	@echo "make menuconfig     configure Wi-Fi, Home Assistant and the dashboard name"
+	@echo "make version        print the firmware version from CMakeLists.txt"
 	@echo "make size           component size report"
 	@echo "make sim            run the UI on the host, no flash, no board"
 	@echo "make sim-shot       render one deterministic frame to sim/build/sim-shot.ppm"
@@ -51,6 +52,9 @@ sim-shot:
 
 ports:
 	@source $(ACTIVATE) >/dev/null 2>&1 && python -m serial.tools.list_ports -v || true
+
+version:
+	@awk -F'"' '/^set\(PROJECT_VER/ {print $$2}' CMakeLists.txt
 
 clean:
 	@$(IDF) fullclean

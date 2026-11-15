@@ -77,6 +77,9 @@ CONFIG_LV_USE_LABEL=y
 CONFIG_LV_USE_CHART=y
 CONFIG_LV_USE_FLEX=y
 CONFIG_LV_USE_GRID=y
+# LVGL 9.6 still includes this header; an empty value is an empty #include.
+CONFIG_LV_ASSERT_HANDLER_INCLUDE="assert.h"
+CONFIG_LV_DISABLE_ASSERT_HANDLER_INCLUDE_WARNING=y
 
 # Fonts: the 36 px face drives the big card values.
 CONFIG_LV_FONT_MONTSERRAT_12=y

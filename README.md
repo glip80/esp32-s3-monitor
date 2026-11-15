@@ -16,10 +16,16 @@ LVGL 9.
 
 - Two tabs on the 800×480 panel. **Dashboard** carries six live cards — SoC
   temperature, free internal heap, free PSRAM, Wi-Fi RSSI, uptime and the
-  Herzliya weather — and **Devices** lists the Home Assistant entities that are
-  doing something right now: switches on, covers open, a player playing.
-- Header: the local clock, the link address and RSSI behind a pulsing status
-  dot that turns red when there is no link.
+  Herzliya weather. **Devices** is a grid of square tiles, one per Home
+  Assistant device: the active half is lit, idle entities are dimmed and
+  offline ones are greyed with `NO DATA`.
+- Each tile is a button with the glyph for its kind and the action that flips
+  its state: `TURN OFF` / `TURN ON`, `LOCK` / `UNLOCK`, `PAUSE` / `PLAY`, and
+  for a cover three square buttons — open, stop, close. A door or motion
+  sensor has nothing to actuate and reads `STATUS`.
+- Header: the configured dashboard name, and the clock on the right with the
+  link dot beside it. Footer: the board's IP on the left and
+  `v1.3.0 · ota_0 · ESP-IDF v5.5.6` on the right.
 - Tap any metric card for the last 60 samples as a line chart with min/avg/max;
   tap the weather card for the next 24 hours of temperature.
 - Works offline: with no Wi-Fi credentials it runs as a local instrument panel,
@@ -241,6 +247,32 @@ shared copies of that file.
 The feed is fetched over plain HTTP: the HTTPS handshake fails against this build's
 certificate bundle, and the payload is public with no credentials.
 
+## Home Assistant
+
+The devices tab polls `<url>/api/states` every 15 s with a long-lived token and
+keeps every entity of a device domain — switch, light, fan, cover, climate,
+media player, lock, vacuum and binary sensor. Each one carries an `active` flag
+(on, open, playing, unlocked, cleaning, or a sensor reading `on`); the grid
+sorts lit devices first, then idle ones, then the ones that stopped reporting,
+and the status line reads `3 OF 7 ACTIVE`. Taps call
+`<url>/api/services/<domain>/<service>` and the states are re-read immediately,
+so a device that was switched off leaves the grid at once instead of at the
+next period.
+
+| Setting | Default |
+|---|---|
+| `MONITOR_HA_URL` | `http://192.168.68.104:8123` |
+| `MONITOR_HA_TOKEN` | empty — *Profile → Security → Long-lived access tokens* |
+| `MONITOR_HA_PERIOD_S` | `15` |
+
+`/api/states` does not carry `entity_category`, so housekeeping entities are
+dropped by id suffix (`_child_lock`, `_backlight`, `_update`, `_pre_release`,
+`_do_not_disturb`) before the rest is ranked: loads, openings, media, climate,
+sensors, locks, vacuum. Only the first 32 survive into PSRAM.
+
+The token is a bearer credential for the whole instance: it belongs in
+`sdkconfig` (gitignored), never in `sdkconfig.defaults` or a shared copy.
+
 ## Configure
 
 ```sh
@@ -248,6 +280,8 @@ make menuconfig     # Monitor dashboard ->
 ```
 
 - `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — empty means offline.
+- `MONITOR_DASHBOARD_NAME` — the name in the panel header and the web page
+  title, default `Alex's Home dashboard`.
 - `MONITOR_REMOTE_URL` — any URL returning a JSON object, for example
   `http://192.168.1.10:9100/metrics.json`.
 - `MONITOR_REMOTE_KEY` — the numeric field to show (searched at the top level
@@ -255,6 +289,13 @@ make menuconfig     # Monitor dashboard ->
 - `MONITOR_REMOTE_PERIOD_S` — poll interval, default 5 s.
 - `MONITOR_HA_URL` / `MONITOR_HA_TOKEN` / `MONITOR_HA_PERIOD_S` — the devices
   tab; empty URL or token leaves it showing "Home Assistant offline".
+
+## Versioning
+
+`PROJECT_VER` in `CMakeLists.txt` is the single source: it is the version in the
+panel footer, the boot log, the OTA image and `/api/metrics`. Bump it in the same
+commit as the change — PATCH for a fix, MINOR for a feature; `make version`
+prints it.
 
 ## Layout
 
@@ -269,14 +310,15 @@ main/
 ├── net/
 │   ├── monitor_wifi.[ch]  station mode + reconnect + SNTP
 │   ├── monitor_remote.[ch] optional HTTP JSON poller
-│   ├── weather.[ch]       Open-Meteo forecast for the weather card
-│   └── ha_client.[ch]     Home Assistant active-devices feed
+│   ├── weather.[ch]       Open-Meteo poller for the weather card
+│   ├── ha_client.[ch]     Home Assistant states + service calls
+│   └── http_service.[ch]  dashboard page, /api/metrics, OTA upload
 └── ui/
-    ├── ui_theme.h         palette and layout, one source for all three views
-    ├── ui_icons.[ch]      card glyphs drawn from LVGL primitives
+    ├── ui_theme.h         colours, margins and the 800x480 layout
+    ├── ui_icons.[ch]      card and device glyphs, drawn from primitives
     ├── ui_dashboard.[ch]  header, tabs, cards, detail chart
     ├── ui_weather.[ch]    weather card and its 24 h detail
-    └── ui_devices.[ch]    active-devices list
+    └── ui_devices.[ch]    active-device tiles and their actions
 sim/                       host build: same UI, SDL window, fake data
 docs/                      OTA notes, EIM config, QEMU plan, baseline frames
 ```

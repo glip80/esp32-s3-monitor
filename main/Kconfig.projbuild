@@ -8,6 +8,13 @@ config MONITOR_WIFI_PASSWORD
     string "Wi-Fi password"
     default ""
 
+config MONITOR_DASHBOARD_NAME
+    string "Dashboard name (panel header and web page)"
+    default "Alex's Home dashboard"
+    help
+        Shown in the panel header and as the browser title of the page at the
+        board's IP. One value so the name is changed in exactly one place.
+
 config MONITOR_WEATHER_LAT
     string "Weather latitude"
     default "32.1663"
