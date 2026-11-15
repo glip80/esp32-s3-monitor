@@ -20,7 +20,7 @@ void fake_data_init(uint32_t now_ms);
 /** @brief Advance every value to @p now_ms; call from the UI loop. */
 void fake_data_tick(uint32_t now_ms);
 
-/** @brief Scenario presets: 0 nominal, 1 hot + starved heap, 2 offline, 3 busy. */
+/** @brief Scenario presets: 0 nominal, 1 hot, 2 link lost, 3 busy, 4 cameras offline. */
 void fake_data_preset(int preset);
 
 /** @brief Drop or restore the link, for the offline footer. */

@@ -2,7 +2,8 @@
 #
 # Headless assertions for the host simulator. No baseline images: a frame is
 # trusted when the same command reproduces it byte for byte, when the four
-# scenarios differ, and when a tap changes the pixels. The binary itself refuses
+# dashboard scenarios differ, when the three camera-wall states differ, and when
+# a tap changes the pixels. The binary itself refuses
 # to write a frame that is one flat colour (see frame_looks_drawn()).
 #
 set -eu
@@ -30,6 +31,17 @@ if [ "$distinct" -ne 4 ]; then
     exit 1
 fi
 
+# The cameras tab: online, cameras down with the link up, dashboard down.
+for preset in 0 2 4; do
+    "$bin" --shot "$tmp/c$preset.ppm" --frames "$frames" --preset "$preset" --tap 350,77 >/dev/null
+done
+
+distinct=$(md5 -q "$tmp"/c?.ppm | sort -u | wc -l | tr -d ' ')
+if [ "$distinct" -ne 3 ]; then
+    echo "check: FAIL - the three camera-wall states rendered $distinct distinct frames, want 3" >&2
+    exit 1
+fi
+
 "$bin" --shot "$tmp/tap.ppm" --frames "$frames" --tap 675,330 >/dev/null
 if cmp -s "$tmp/p0.ppm" "$tmp/tap.ppm"; then
     echo "check: FAIL - --tap 675,330 changed nothing; the weather card did not open" >&2
@@ -43,4 +55,4 @@ if cmp -s "$tmp/tab.ppm" "$tmp/action.ppm"; then
     exit 1
 fi
 
-echo "check: ok - deterministic frame, 4 distinct scenarios, tap opens the weather detail, a device action round-trips"
+echo "check: ok - deterministic frame, 4 dashboard scenarios, 3 camera-wall states, weather tap, a device action round-trips"

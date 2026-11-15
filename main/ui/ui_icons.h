@@ -38,6 +38,7 @@ typedef enum {
     UI_ICON_VACUUM,   /*!< vacuum                        */
     UI_ICON_DOOR,     /*!< door/window/motion sensor     */
     UI_ICON_BELL,     /*!< siren                         */
+    UI_ICON_CAMERA,   /*!< camera tile, empty state      */
 } ui_icon_t;
 
 /**

@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "bsp_display.h"
+#include "cam_client.h"
 #include "diag.h"
 #include "esp_app_desc.h"
 #include "esp_lv_adapter.h"
@@ -167,6 +168,13 @@ void app_main(void)
         if (mac_err != ESP_OK && mac_err != ESP_ERR_INVALID_STATE) {
             ESP_LOGW(TAG, "Mac metrics off: %s", esp_err_to_name(mac_err));
         }
+    }
+
+    /* Camera stills are the largest PSRAM user (four decoded 368x154 frames
+       plus four copies for LVGL), so this starts after the smaller feeds. */
+    const esp_err_t cam_err = cam_start();
+    if (cam_err != ESP_OK && cam_err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "camera feed off: %s", esp_err_to_name(cam_err));
     }
 
     /* A freshly updated image boots as PENDING_VERIFY and has to be confirmed,

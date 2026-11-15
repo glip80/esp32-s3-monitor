@@ -24,11 +24,11 @@ static uint32_t tick_cb(void)
 
 static void usage(void)
 {
-    printf("usage: sim [--shot FILE] [--frames N] [--preset 0-3] [--tap X,Y]\n"
+    printf("usage: sim [--shot FILE] [--frames N] [--preset 0-4] [--tap X,Y]\n"
            "\n"
            "  --shot FILE    render headless, write a PPM, exit\n"
            "  --frames N     headless steps of 100 ms of virtual time (default 200)\n"
-           "  --preset N     0 nominal, 1 hot + starved heap, 2 offline, 3 busy\n"
+           "  --preset N     0 nominal, 1 hot, 2 link lost, 3 busy, 4 cameras offline\n"
            "  --tap X,Y      headless: press there (repeat once for tab then action)\n"
            "\n"
            "window keys: q quit, 0-3 scenario, w toggle wifi, space freeze\n");
@@ -86,7 +86,7 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             opts.frames = parse_int(argv[++i], "--frames", 1, 100000);
         } else if (strcmp(argv[i], "--preset") == 0 && i + 1 < argc) {
-            opts.preset = parse_int(argv[++i], "--preset", 0, 3);
+            opts.preset = parse_int(argv[++i], "--preset", 0, 4);
         } else if (strcmp(argv[i], "--tap") == 0 && i + 1 < argc) {
             parse_tap(argv[++i], &opts);
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
