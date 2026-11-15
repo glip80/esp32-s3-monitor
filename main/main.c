@@ -26,6 +26,16 @@
 
 static const char *TAG = "app";
 
+/* Internal RAM is the scarce resource on this board (~27 KiB idle with Wi-Fi
+   and LVGL up); PSRAM has megabytes free. Log both after each bring-up step so
+   a new feature that eats the margin shows up in the boot log. */
+static void log_heap(const char *step)
+{
+    ESP_LOGI(TAG, "%s: internal %u KiB, psram %u KiB", step,
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+}
+
 #define FIRST_FRAME_DELAY_MS 150
 
 /* Which slot this image came from, and the version baked into it: the two facts
@@ -46,7 +56,7 @@ static void diag_dump_task(void *arg)
     (void)arg;
     /* Wait for a few frames: with double buffering the buffer that is read back
        may otherwise be the one LVGL is still drawing into. */
-    vTaskDelay(pdMS_TO_TICKS(20000));
+    vTaskDelay(pdMS_TO_TICKS(30000));
     if (esp_lv_adapter_lock(-1) == ESP_OK) {
         /* With two full buffers one redraw fills only the back buffer, so the
            dump would read the previous frame. Two redraws leave both buffers
@@ -59,7 +69,7 @@ static void diag_dump_task(void *arg)
         esp_lv_adapter_unlock();
     }
     vTaskDelay(pdMS_TO_TICKS(300));
-    diag_dump_fb_thumbnail(320, 192);
+    diag_dump_fb_thumbnail(160, 96);
     vTaskDelete(NULL);
 }
 #endif
@@ -99,6 +109,7 @@ void app_main(void)
                       "Running headless so the console stays reachable.");
     } else {
         ESP_ERROR_CHECK(ui_dashboard_create());
+        log_heap("after dashboard");
 
         /* Let the LVGL task render once before lighting the panel, otherwise the
            first thing the user sees is uninitialised PSRAM. */
@@ -118,6 +129,7 @@ void app_main(void)
     }
 
     const bool have_net = (monitor_wifi_start() == ESP_OK);
+    log_heap("after wifi");
     if (!have_net) {
         ESP_LOGW(TAG, "no Wi-Fi configured: local metrics only");
     } else {
@@ -127,13 +139,14 @@ void app_main(void)
         }
 #endif
     }
+    log_heap("after display+ui");
     monitor_remote_start();
     weather_start();
+    log_heap("after weather");
 
-    /* Home Assistant last: its 8 KB poll task and 192 KB PSRAM body are the
-       largest optional allocation, and starting it earlier starves the HTTP
-       server of internal RAM (httpd_start then fails and OTA is off). No token
-       is a valid configuration, not an error. */
+    /* Home Assistant last: it polls over the link the block above just brought
+       up, and its 192 KB body buffer is the largest optional allocation on the
+       heap. No token is a valid configuration, not an error. */
     const esp_err_t ha_err = ha_start();
     if (ha_err != ESP_OK && ha_err != ESP_ERR_INVALID_STATE) {
         ESP_LOGW(TAG, "Home Assistant feed off: %s", esp_err_to_name(ha_err));

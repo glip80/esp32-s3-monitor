@@ -37,7 +37,11 @@ idf_component_register(
         esp_lvgl_adapter
 )
 
-# lv_mem_psram.c implements LVGL's custom allocator. Only liblvgl references
-# those symbols, and the linker scans libmain.a after liblvgl.a, so without an
-# explicit undefined symbol the object would be dropped and the link fails.
-target_link_options(${COMPONENT_LIB} INTERFACE "LINKER:--undefined=lv_mem_init")
+# LVGL's allocator (ui/lv_mem_psram.c) is referenced from liblvgl, which the
+# linker scans *before* libmain: without forcing the symbol the object is never
+# pulled in and lv_mem_init/lv_malloc_core stay undefined. -u keeps it in.
+# Only when the custom allocator is selected -- with the C-library one the
+# symbol does not exist and the link would fail.
+if(CONFIG_LV_USE_CUSTOM_MALLOC)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,-u,lv_mem_init")
+endif()

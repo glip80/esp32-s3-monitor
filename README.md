@@ -141,7 +141,32 @@ the next period, because the first attempt usually runs before Wi-Fi has an
 address.
 
 The card draws its own icon from LVGL primitives (sun, cloud, rain, snow, bolt) and
-colours it from the WMO code, so there are no image assets to flash.
+colours it from the WMO code, so there are no image assets to flash. The card
+shows the temperature and a single line of condition · humidity · wind; today's
+high/low is on the detail view.
+
+## Home Assistant
+
+The devices tab polls `<url>/api/states` every 30 s with a long-lived token and
+keeps only what is active: `switch`/`light`/`fan` on, a cover not closed, a media
+player playing or paused, a lock unlocked, a vacuum cleaning, or a binary sensor
+reading `on`. Everything unavailable, unknown or idle is dropped, and so is the
+housekeeping domains (`sun`, `update`, `person`, `button`, …). Rows are ranked
+loads → openings → media → climate → sensors, then by name.
+
+The body (tens of KB, and growing with every integration) and the cJSON nodes
+live in PSRAM, so internal RAM keeps its ~27 KiB for Wi-Fi and LVGL. The list is
+rebuilt only when the active set changes; the age line updates in place.
+
+| Setting | Default |
+|---|---|
+| `MONITOR_HA_URL` | empty — e.g. `http://homeassistant.local:8123` |
+| `MONITOR_HA_TOKEN` | empty — *Profile → Security → Long-lived access tokens* |
+| `MONITOR_HA_PERIOD_S` | `30` |
+
+The token is a bearer credential for the whole instance: set it in `sdkconfig`
+(or `menuconfig`) on the machine that flashes the board, and keep it out of
+shared copies of that file.
 
 | Setting | Default |
 |---|---|
@@ -186,13 +211,13 @@ make menuconfig     # Monitor dashboard ->
 - `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — empty means offline.
 - `MONITOR_DASHBOARD_NAME` — the name in the panel header and the web page
   title, default `Alex's Home dashboard`.
-- `MONITOR_HA_URL` / `MONITOR_HA_TOKEN` / `MONITOR_HA_PERIOD_S` — see
-  [Home Assistant](#home-assistant).
 - `MONITOR_REMOTE_URL` — any URL returning a JSON object, for example
   `http://192.168.1.10:9100/metrics.json`.
 - `MONITOR_REMOTE_KEY` — the numeric field to show (searched at the top level
   and one level deep, so `{"host":{"cpu":12.3}}` works with key `cpu`).
 - `MONITOR_REMOTE_PERIOD_S` — poll interval, default 5 s.
+- `MONITOR_HA_URL` / `MONITOR_HA_TOKEN` / `MONITOR_HA_PERIOD_S` — the devices
+  tab; empty URL or token leaves it showing "Home Assistant offline".
 
 ## Versioning
 
@@ -234,6 +259,16 @@ snapshot inside its own timer callback.
 
 - **CH422G is write-only.** There is no readback of the output latch, so the
   driver keeps a shadow copy; writing a raw value clobbers the backlight.
+- **Internal RAM is the tight budget, PSRAM is not.** After Wi-Fi+LVGL the board
+  has ~30 KiB internal and 13 MB PSRAM. LVGL's allocator is therefore routed to
+  PSRAM (`ui/lv_mem_psram.c`, `LV_USE_CUSTOM_MALLOC`): with the default C-library
+  allocator a redesigned screen's hundred widgets land in internal RAM and the
+  weather poll and the HTTP/OTA task fail to start (`ESP_ERR_HTTPD_TASK`).
+  `log_heap()` prints both pools after each bring-up step.
+- **Nothing may take a mutex that a module has not created yet.** The UI's 500 ms
+  timer starts before `weather_start()` / `ha_start()`, so `weather_lock()` and
+  `ha_lock()` tolerate a NULL handle; without that the first repaint asserts in
+  `xQueueSemaphoreTake` and reboot-loops the board.
 - **The GT911 reset is not a plain GPIO.** It needs EXIO1 plus a GPIO4 pulse in
   a specific order; `bsp_display.c` reproduces the vendor sequence.
 - **No LCD reset pin and no DISP GPIO.** Both are on the expander, which is why

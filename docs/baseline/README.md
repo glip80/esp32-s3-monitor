@@ -9,6 +9,7 @@ against these to tell "the UI regressed" from "the backlight is off".
 |---|---|
 | `base.v1.png` | First working frame: six metric cards, clock, footer. Captured before the weather card existed. |
 | `base.v2.weather.png` | Adds the Herzliya weather card in the sixth slot: 24°, sun icon, 25°/13°, condition · humidity · wind. |
+| `base.v3.redesign.png` | Two-tab redesign: card chrome and glyphs, centred clock, link pill, DASHBOARD/DEVICES strip, weather card with a single condition · humidity · wind line. |
 
 Both PNGs are 800x480 (160x96 thumbnail, nearest-neighbour upscaled 5x), so text
 smaller than ~20 px is soft — read numbers from the large card values, not the
@@ -19,6 +20,15 @@ landed, so its bytes currently match `base.v2.weather.png`. Use the versioned
 name for anything that needs the weather layout; v1 remains only as the name
 requested for the first baseline.
 
+`base.v3.redesign.png` is the current layout. The dump waits 30 s so the weather
+retry at 20 s has landed; the devices tab is not captured (it needs a Home
+Assistant token, otherwise it only shows "offline").
+
+It was captured just before the weather icon was reworked (the sun is now
+centred with a small cloud in front, instead of being pushed out of its box),
+and at this sampling that 52 px icon is a 10 px blob, so treat the icon area as
+out of scope for this baseline. Everything else matches the shipped UI.
+
 Regenerate either one:
 
 ```sh
@@ -27,7 +37,8 @@ make flash            # with CONFIG_MONITOR_FB_DUMP=y
 python skills/esp32-s3-touch-lcd-7c/scripts/decode_thumb.py boot.log out.png
 ```
 
-The dump runs 20 s after boot (weather needs its first poll) and holds the
+The dump runs 30 s after boot (the first weather poll at 5 s usually runs
+before the link is up; the retry at 20 s is what fills the card) and holds the
 console for ~30 s.
 
 Two readings in these frames are artifacts of the capture, not the steady state:

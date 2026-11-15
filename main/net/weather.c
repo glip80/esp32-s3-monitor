@@ -186,12 +186,19 @@ static void weather_task(void *arg)
 /* ------------------------------------------------------------------------- */
 void weather_lock(void)
 {
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    /* The UI timer starts before this module: the first repaint can arrive
+       between ui_dashboard_create() and weather_start(), when the mutex does
+       not exist yet. A NULL handle must not be a crash. */
+    if (s_lock != NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+    }
 }
 
 void weather_unlock(void)
 {
-    xSemaphoreGive(s_lock);
+    if (s_lock != NULL) {
+        xSemaphoreGive(s_lock);
+    }
 }
 
 const weather_data_t *weather_get(void)
