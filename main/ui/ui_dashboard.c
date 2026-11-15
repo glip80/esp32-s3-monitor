@@ -371,23 +371,33 @@ static void build_header(lv_obj_t *scr)
 
     /* The clock anchors the right edge and the link dot sits beside it: the IP
        and the version live in the footer, so nothing here can collide. */
-    s_clock = lv_label_create(scr);
-    lv_obj_set_style_text_font(s_clock, &lv_font_montserrat_24, 0);
-    lv_obj_set_style_text_color(s_clock, UI_TEXT, 0);
-    lv_obj_set_style_text_letter_space(s_clock, 2, 0);
-    lv_label_set_text(s_clock, "--:--:--");
-    lv_obj_align(s_clock, LV_ALIGN_TOP_RIGHT, -UI_MARGIN,
+    /* The clock and the link dot share the right corner. They live in a flex row
+       anchored to the margin so the dot keeps its 10 px gap when the clock text
+       changes width: "--:--:--" is narrower than "12:01:01", and a label that
+       grows in place slides left over the dot. */
+    lv_obj_t *status = lv_obj_create(scr);
+    lv_obj_remove_style_all(status);
+    lv_obj_set_size(status, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(status, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(status, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(status, 10, 0);
+    lv_obj_align(status, LV_ALIGN_TOP_RIGHT, -UI_MARGIN,
                  UI_HEADER_CY - lv_font_get_line_height(&lv_font_montserrat_24) / 2);
 
-    s_dot = lv_obj_create(scr);
+    s_dot = lv_obj_create(status);
     lv_obj_remove_style_all(s_dot);
     lv_obj_set_size(s_dot, 8, 8);
     lv_obj_set_style_radius(s_dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(s_dot, UI_OK, 0);
     lv_obj_set_style_bg_opa(s_dot, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(s_dot, false);
-    lv_obj_align_to(s_dot, s_clock, LV_ALIGN_OUT_LEFT_MID, -10, 0);
     start_pulse(s_dot);
+
+    s_clock = lv_label_create(status);
+    lv_obj_set_style_text_font(s_clock, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(s_clock, UI_TEXT, 0);
+    lv_obj_set_style_text_letter_space(s_clock, 2, 0);
+    lv_label_set_text(s_clock, "--:--:--");
 }
 
 static void set_tab(int index)

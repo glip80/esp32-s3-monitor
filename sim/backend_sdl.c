@@ -24,7 +24,13 @@ static int watch_events(void *user, SDL_Event *event)
     if (event->type == SDL_QUIT ||
         (event->type == SDL_WINDOWEVENT && event->window.event == SDL_WINDOWEVENT_CLOSE)) {
         s_closed = true;
-    } else if (event->type == SDL_KEYDOWN) {
+        /* Swallow the event. LVGL's own handler answers a close with
+           lv_display_delete(), which frees every screen while the UI's timers
+           still point at them; leaving the loop first avoids that. */
+        return 0;
+    }
+
+    if (event->type == SDL_KEYDOWN) {
         switch (event->key.keysym.sym) {
         case SDLK_q:
         case SDLK_ESCAPE:
@@ -47,7 +53,7 @@ static int watch_events(void *user, SDL_Event *event)
         }
     }
 
-    return 1; /* keep every event in the queue for LVGL's handler */
+    return 1; /* keep every other event in the queue for LVGL's handler */
 }
 
 int sim_run_sdl(const sim_opts_t *opts)

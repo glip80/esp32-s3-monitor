@@ -1,6 +1,7 @@
 /*
- * Host stand-in for the ESP timer: monotonic microseconds, driven by the
- * simulator clock so a headless run is reproducible.
+ * Host stand-in for ESP-IDF's esp_timer.h: monotonic microseconds from the
+ * simulator clock, so a headless run is reproducible and a frozen run keeps
+ * the "pending" state it started in. Defined in fake_mac.c.
  */
 #pragma once
 

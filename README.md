@@ -145,13 +145,16 @@ USB-JTAG socket carries the console, which is why the secondary channel is kept.
 ```sh
 make sim            # 800x480 window, mouse is a finger
 make sim-shot       # one deterministic frame -> sim/build/sim-shot.ppm
+make sim-check      # determinism, four scenarios, and the tap path
 ```
 
 `sim/` compiles the real `main/ui/*.c` against the same LVGL 9.6 tree the
 firmware links (`managed_components/lvgl__lvgl`), with `sim/lv_conf.h` matching
 the panel's 16-bit color, montserrat 12–40 and flex/grid settings. Layout,
 styles, fonts, timers and the card → detail-chart path are the firmware's own
-code: only the RGB panel, the GT911 and the data sources are replaced.
+code. Replaced: the RGB panel, the GT911, the data sources, the adapter lock,
+the clock and the project headers (`board_geometry.h` is shared, the rest are
+stand-ins in `sim/include`).
 
 | Window key | Action |
 |---|---|
@@ -178,8 +181,9 @@ still need the board, or QEMU.
 
 Rule of thumb: a file under `main/ui/` belongs in the simulator; a file under
 `main/bsp/` or `main/net/` needs the board. The simulator is the faster loop
-(0.2 s per edit against 40–60 s for build + flash), but it is a UI loop, not a
-firmware loop.
+(about 1.2 s per `.c` edit, ~30 s when `lv_conf.h` changes because every LVGL
+object reloads its config, against tens of seconds for build + flash), but it is
+a UI loop, not a firmware loop.
 
 | You are changing | Use |
 |---|---|
@@ -203,7 +207,7 @@ Not wired up yet. Espressif's QEMU fork emulates an ESP32-S3 with octal PSRAM an
 a virtual 800x480 RGB565 framebuffer (`espressif/esp_lcd_qemu_rgb`, visible via
 `idf.py qemu --graphics monitor`), so the real firmware can run headless in CI.
 It has no Wi-Fi, no I2C and no touch input, so it needs a Kconfig-gated
-`bsp_display` path and a `MONITOR_SIM_QEMU` build; the plan is recorded in
+`bsp_display` path and a `MONITOR_QEMU` build; the plan is recorded in
 `docs/qemu.md`.
 
 ## Weather
@@ -388,8 +392,8 @@ sim/                       host build: same UI, SDL window, fake data
 docs/                      OTA notes, EIM config, QEMU plan, baseline frames
 ```
 
-Rendering goes through `espressif/esp_lvgl_adapter` in triple-partial tearing
-mode with three 768 KB frame buffers in PSRAM. The network tasks never touch
+Rendering goes through `espressif/esp_lvgl_adapter` in `DOUBLE_FULL` tear-avoid
+mode with two 750 KiB frame buffers in PSRAM (`bsp_display.c`). The network tasks never touch
 LVGL: they publish into `metrics.c` under a mutex and the UI copies the
 snapshot inside its own timer callback.
 
