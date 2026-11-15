@@ -1,14 +1,14 @@
 /*
  * LVGL configuration for the host simulator.
  *
- * Only the axes that decide how the dashboard looks are set here; everything
- * else keeps LVGL 9.6's defaults, which enable every widget. The values mirror
- * the device build (sdkconfig: 16-bit color, montserrat 12..40, flex + grid,
- * 15 ms refresh period) so a frame in the window is a frame on the panel.
+ * The panel block mirrors the device build (sdkconfig: 16-bit color, montserrat
+ * 12/14/16/20/24/28/36/40, default font 16, flex + grid, 15 ms refresh period).
+ * Everything else keeps LVGL 9.6's defaults, which enable every widget.
  *
- * Deliberate differences: SDL instead of the RGB panel, the C library allocator
- * instead of lv_mem_psram.c's PSRAM pool, and a larger heap because a Mac has
- * one.
+ * Host-only block: SDL instead of the RGB panel, the C library allocator instead
+ * of lv_mem_psram.c's PSRAM pool, and a bigger heap because a Mac has one. A
+ * font or widget used here but commented out on the panel still fails on the
+ * device, so add new ones to the panel block only when sdkconfig agrees.
  *
  * LV_CONF_H is required: lv_conf_internal.h checks for it to prove the file was
  * found, and warns loudly when it is missing.
@@ -23,17 +23,15 @@
 #define LV_FONT_MONTSERRAT_12       1
 #define LV_FONT_MONTSERRAT_14       1
 #define LV_FONT_MONTSERRAT_16       1
-#define LV_FONT_MONTSERRAT_18       1
 #define LV_FONT_MONTSERRAT_20       1
 #define LV_FONT_MONTSERRAT_24       1
 #define LV_FONT_MONTSERRAT_28       1
 #define LV_FONT_MONTSERRAT_36       1
 #define LV_FONT_MONTSERRAT_40       1
-#define LV_FONT_DEFAULT             &lv_font_montserrat_14
+#define LV_FONT_DEFAULT             &lv_font_montserrat_16
 
 #define LV_USE_FLEX                 1
 #define LV_USE_GRID                 1
-#define LV_USE_SNAPSHOT             1
 
 /* --- host only ------------------------------------------------------------ */
 #define LV_USE_STDLIB_MALLOC        LV_STDLIB_CLIB
