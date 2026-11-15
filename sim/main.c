@@ -21,11 +21,11 @@ static uint32_t tick_cb(void)
 
 static void usage(void)
 {
-    printf("usage: sim [--shot FILE] [--frames N] [--preset 0-3] [--tap X,Y]\n"
+    printf("usage: sim [--shot FILE] [--frames N] [--preset 0-4] [--tap X,Y]\n"
            "\n"
            "  --shot FILE    render headless, write a PPM, exit\n"
            "  --frames N     headless steps of 100 ms of virtual time (default 200)\n"
-           "  --preset N     0 nominal, 1 hot + starved heap, 2 offline, 3 busy\n"
+           "  --preset N     0 nominal, 1 hot, 2 link lost, 3 busy, 4 cameras offline\n"
            "  --tap X,Y      headless: press the screen there half-way through\n"
            "\n"
            "window keys: q quit, 0-3 scenario, w toggle wifi, space freeze\n");

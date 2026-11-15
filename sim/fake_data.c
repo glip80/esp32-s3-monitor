@@ -36,7 +36,8 @@ static int s_device_count;
 static cam_info_t s_cam_infos[FAKE_CAM_MAX];
 static uint16_t *s_cam_frames[FAKE_CAM_MAX];
 static uint32_t s_cam_seq[FAKE_CAM_MAX];
-static bool s_cams_online = true;
+static bool s_cam_dash = true;  /* dashboard reachable */
+static bool s_cam_up = true;    /* cameras themselves online */
 static uint32_t s_last_cam_ms;
 
 static uint32_t s_epoch_ms;
@@ -325,12 +326,12 @@ const uint16_t *cam_frame(int index, uint32_t *seq)
 
 int cam_age_s(void)
 {
-    return 3;
+    return s_cam_dash ? 3 : -1;
 }
 
 bool cam_online(void)
 {
-    return s_cams_online;
+    return s_cam_dash;
 }
 
 bool cam_configured(void)
@@ -439,7 +440,8 @@ void fake_data_init(uint32_t now_ms)
         s_cam_seq[i] = 0;
     }
     cam_unlock();
-    s_cams_online = true;
+    s_cam_dash = true;
+    s_cam_up = true;
     s_last_cam_ms = now_ms - 1000u;
     cam_tick(now_ms);
 
@@ -461,6 +463,11 @@ void fake_data_preset(int preset)
     case 3: /* house doing things, weather turns */
         s_hot = false;
         s_busy = true;
+        s_wifi = true;
+        break;
+    case 4: /* dashboard reachable, but every camera is down */
+        s_hot = false;
+        s_busy = false;
         s_wifi = true;
         break;
     default:
@@ -492,10 +499,11 @@ void fake_data_preset(int preset)
     weather_unlock();
 
     cam_lock();
-    s_cams_online = (preset != 2);
+    s_cam_dash = (preset != 2);
+    s_cam_up = (preset != 2 && preset != 4);
     for (int i = 0; i < FAKE_CAM_MAX; i++) {
-        s_cam_infos[i].online = s_cams_online;
-        s_cam_infos[i].recording = s_cams_online && i == 1;
+        s_cam_infos[i].online = s_cam_up;
+        s_cam_infos[i].recording = s_cam_up && i == 1;
     }
     cam_unlock();
 
