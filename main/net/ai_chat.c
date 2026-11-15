@@ -494,16 +494,6 @@ static void selftest_fire(void *arg)
 }
 #endif
 
-static void *json_alloc(size_t size)
-{
-    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
-}
-
-static void json_free(void *ptr)
-{
-    heap_caps_free(ptr);
-}
-
 esp_err_t ai_chat_start(void)
 {
     if (s_started) {
@@ -557,11 +547,8 @@ esp_err_t ai_chat_start(void)
         snprintf(s_ctx.auth, sizeof(s_ctx.auth), "Bearer %s", CONFIG_MONITOR_AI_KEY);
     }
 
-    /* Every cJSON allocation from here on comes from PSRAM. ha_client installs
-       the same hooks; doing it twice with the same pair is harmless. */
-    cJSON_Hooks hooks = {.malloc_fn = json_alloc, .free_fn = json_free};
-    cJSON_InitHooks(&hooks);
-
+    /* The cJSON hooks are installed once at boot (json_psram_init in main.c),
+       before any component that parses JSON starts. */
     if (s_ctx.base[0] == '\0' || s_ctx.auth[0] == '\0') {
         ESP_LOGW(TAG, "no %s in MONITOR_AI_%s: the AI tab stays offline",
                  s_ctx.base[0] == '\0' ? "URL" : "key",
