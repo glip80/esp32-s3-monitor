@@ -9,7 +9,7 @@ ACTIVATE ?= $(HOME)/.espressif/tools/activate_idf_v5.5.6.sh
 PORT     ?=
 IDF      = source $(ACTIVATE) >/dev/null 2>&1 && idf.py -B build $(if $(PORT),-p $(PORT),)
 
-.PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports sim sim-shot \
+.PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports version sim sim-shot \
         macmon-install macmon-status macmon-uninstall macmon-ip
 
 help:
@@ -22,7 +22,8 @@ help:
 	@echo "make macmon-install install the Mac metrics agent (login item, no sudo)"
 	@echo "make macmon-status  is the agent up, and on which URL"
 	@echo "make macmon-ip      print the Mac address the board should poll"
-	@echo "make menuconfig     configure Wi-Fi and the optional remote endpoint"
+	@echo "make menuconfig     configure Wi-Fi, Home Assistant and the dashboard name"
+	@echo "make version        print the firmware version from CMakeLists.txt"
 	@echo "make size           component size report"
 	@echo "make sim            run the UI on the host, no flash, no board"
 	@echo "make sim-shot       render one deterministic frame to sim/build/sim-shot.ppm"
@@ -70,6 +71,9 @@ macmon-uninstall:
 
 macmon-ip:
 	@tools/macmon/install.sh ip
+
+version:
+	@awk -F'"' '/^set\(PROJECT_VER/ {print $$2}' CMakeLists.txt
 
 clean:
 	@$(IDF) fullclean

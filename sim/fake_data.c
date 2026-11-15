@@ -200,6 +200,45 @@ static void set_device(int i, const char *entity, const char *name, const char *
     snprintf(s_devices[i].name, sizeof(s_devices[i].name), "%s", name);
     snprintf(s_devices[i].state, sizeof(s_devices[i].state), "%s", state);
     s_devices[i].kind = kind;
+    s_devices[i].available = true;
+    s_devices[i].active = (strcmp(state, "off") != 0 && strcmp(state, "closed") != 0 &&
+                           strcmp(state, "idle") != 0 && strcmp(state, "locked") != 0);
+}
+
+int ha_active_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < s_device_count; i++) {
+        if (s_devices[i].active) {
+            n++;
+        }
+    }
+    return n;
+}
+
+esp_err_t ha_call(const char *entity_id, const char *service)
+{
+    if (entity_id == NULL || service == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (int i = 0; i < s_device_count; i++) {
+        ha_device_t *d = &s_devices[i];
+        if (strcmp(d->entity_id, entity_id) != 0) {
+            continue;
+        }
+        const bool off = strstr(service, "off") != NULL || strstr(service, "close") != NULL ||
+                         strstr(service, "stop") != NULL || strstr(service, "lock") != NULL;
+        const char *state = off ? "off" : "on";
+        if (d->kind == HA_KIND_COVER) {
+            state = off ? "closed" : "open";
+        } else if (d->kind == HA_KIND_MEDIA) {
+            state = off ? "idle" : "playing";
+        }
+        snprintf(d->state, sizeof(d->state), "%s", state);
+        d->active = !off;
+        return ESP_OK;
+    }
+    return ESP_ERR_NOT_FOUND;
 }
 
 void fake_data_init(uint32_t now_ms)

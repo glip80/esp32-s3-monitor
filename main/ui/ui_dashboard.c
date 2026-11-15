@@ -27,6 +27,7 @@ static const char *TAG = "ui";
 #define TAB_DEVICES   1
 #define TAB_MAC       2
 #define TAB_COUNT     3
+#define TITLE_W       300
 
 typedef struct {
     metric_id_t id;
@@ -38,16 +39,17 @@ typedef struct {
 static card_t s_cards[METRIC_COUNT];
 static lv_obj_t *s_weather_card;
 static lv_obj_t *s_clock;
-static lv_obj_t *s_ip;
-static lv_obj_t *s_dbm;
 static lv_obj_t *s_dot;
-static lv_obj_t *s_footer;
-static lv_obj_t *s_tab[TAB_COUNT];
-static lv_obj_t *s_tab_label[TAB_COUNT];
-static lv_obj_t *s_page[TAB_COUNT];
+static lv_obj_t *s_footer_ip;
+static lv_obj_t *s_footer_ver;
+static lv_obj_t *s_hint;
 static lv_obj_t *s_chrome;   /* header + footer, hidden on the MAC tab */
 static lv_obj_t *s_tabs;     /* kept on screen, lifted above the MAC view */
 static int s_tab_index;
+static lv_obj_t *s_tab[TAB_COUNT];
+static lv_obj_t *s_tab_label[TAB_COUNT];
+static lv_obj_t *s_page[TAB_COUNT];
+static bool s_devices_tab;
 
 /* Detail view */
 static lv_obj_t *s_detail;
@@ -352,73 +354,46 @@ static void start_pulse(lv_obj_t *dot)
     lv_anim_start(&a);
 }
 
-static lv_obj_t *pill_label(lv_obj_t *pill, const char *text)
+static void build_header(lv_obj_t *scr)
 {
-    lv_obj_t *label = lv_label_create(pill);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(label, UI_MUTED, 0);
-    lv_label_set_text(label, text);
-    return label;
-}
-
-static void build_header(lv_obj_t *parent)
-{
-    lv_obj_t *chip = ui_icon_create(parent, UI_ICON_CHIP, 16, UI_ACCENT);
+    lv_obj_t *chip = ui_icon_create(scr, UI_ICON_CHIP, 16, UI_ACCENT);
     lv_obj_set_pos(chip, UI_MARGIN, UI_HEADER_CY - 8);
 
-    lv_obj_t *title = lv_label_create(parent);
+    lv_obj_t *title = lv_label_create(scr);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(title, UI_TEXT, 0);
     lv_obj_set_style_text_letter_space(title, 1, 0);
-    lv_label_set_text(title, "ESP32-S3 MONITOR");
+    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(title, TITLE_W);
+    lv_label_set_text(title, CONFIG_MONITOR_DASHBOARD_NAME);
     lv_obj_set_pos(title, UI_MARGIN + 26,
                    UI_HEADER_CY - lv_font_get_line_height(&lv_font_montserrat_16) / 2);
 
-    s_clock = lv_label_create(parent);
+    /* The clock anchors the right edge and the link dot sits beside it: the IP
+       and the version live in the footer, so nothing here can collide. */
+    s_clock = lv_label_create(scr);
     lv_obj_set_style_text_font(s_clock, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(s_clock, UI_TEXT, 0);
     lv_obj_set_style_text_letter_space(s_clock, 2, 0);
     lv_label_set_text(s_clock, "--:--:--");
-    lv_obj_align(s_clock, LV_ALIGN_TOP_MID, 0,
+    lv_obj_align(s_clock, LV_ALIGN_TOP_RIGHT, -UI_MARGIN,
                  UI_HEADER_CY - lv_font_get_line_height(&lv_font_montserrat_24) / 2);
 
-    lv_obj_t *pill = lv_obj_create(parent);
-    lv_obj_remove_style_all(pill);
-    lv_obj_set_size(pill, LV_SIZE_CONTENT, 28);
-    lv_obj_set_style_bg_color(pill, UI_PILL_BG, 0);
-    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(pill, 14, 0);
-    lv_obj_set_style_pad_left(pill, 12, 0);
-    lv_obj_set_style_pad_right(pill, 12, 0);
-    lv_obj_set_style_pad_column(pill, 8, 0);
-    lv_obj_set_style_pad_ver(pill, 0, 0);
-    lv_obj_set_flex_flow(pill, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(pill, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_scrollable(pill, false);
-    lv_obj_align(pill, LV_ALIGN_TOP_RIGHT, -UI_MARGIN, UI_HEADER_CY - 14);
-
-    s_dot = lv_obj_create(pill);
+    s_dot = lv_obj_create(scr);
     lv_obj_remove_style_all(s_dot);
     lv_obj_set_size(s_dot, 8, 8);
     lv_obj_set_style_radius(s_dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(s_dot, UI_OK, 0);
     lv_obj_set_style_bg_opa(s_dot, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(s_dot, false);
+    lv_obj_align_to(s_dot, s_clock, LV_ALIGN_OUT_LEFT_MID, -10, 0);
     start_pulse(s_dot);
-
-    s_ip = pill_label(pill, "no link");
-
-    lv_obj_t *sep = pill_label(pill, "|");
-    lv_obj_set_style_text_opa(sep, LV_OPA_50, 0);
-
-    ui_icon_create(pill, UI_ICON_WIFI, 14, UI_MUTED);
-
-    s_dbm = pill_label(pill, "");
 }
 
 static void set_tab(int index)
 {
     s_tab_index = index;
+    s_devices_tab = (index == TAB_DEVICES);
     const bool mac = (index == TAB_MAC);
 
     for (int i = 0; i < TAB_COUNT; i++) {
@@ -431,9 +406,9 @@ static void set_tab(int index)
     }
 
     /* The Mac view needs the height that header and footer take, so those two
-       step aside. The tab strip stays: it moves up to the top edge and is
-       lifted above the full-screen panel object, which is created after it,
-       so every tab - including the way back - remains one tap away. */
+       step aside. The tab strip stays: it moves to the top edge and is lifted
+       above the full-screen panel object, which is created after it, so every
+       tab - including the way back - remains one tap away. */
     if (s_chrome != NULL) {
         lv_obj_set_hidden(s_chrome, mac);
     }
@@ -449,15 +424,20 @@ static void set_tab(int index)
 
     if (mac) {
         close_detail();
-        lv_label_set_text(s_footer, "");
+        lv_label_set_text(s_hint, "");
         return;
     }
 
-    if (index == TAB_DEVICES) {
-        lv_label_set_text(s_footer, "");
-        ui_devices_refresh();
+    char hint[64];
+    if (s_devices_tab) {
+        ui_devices_status(hint, sizeof(hint));
     } else {
-        lv_label_set_text(s_footer, "tap a card for detail");
+        snprintf(hint, sizeof(hint), "TAP A CARD FOR DETAIL");
+    }
+    lv_label_set_text(s_hint, hint);
+
+    if (s_devices_tab) {
+        ui_devices_refresh();
     }
 }
 
@@ -466,12 +446,12 @@ static void on_tab_clicked(lv_event_t *e)
     set_tab((int)(intptr_t)lv_event_get_user_data(e));
 }
 
-static void build_tabs(lv_obj_t *parent)
+static void build_tabs(lv_obj_t *scr)
 {
     static const char *text[TAB_COUNT] = {"DASHBOARD", "DEVICES", "MAC"};
 
     for (int i = 0; i < TAB_COUNT; i++) {
-        s_tab[i] = lv_button_create(parent);
+        s_tab[i] = lv_button_create(scr);
         lv_obj_set_size(s_tab[i], UI_TAB_W, UI_TAB_H);
         lv_obj_set_pos(s_tab[i], UI_MARGIN + i * (UI_TAB_W + 8), UI_TAB_Y);
         lv_obj_set_style_radius(s_tab[i], UI_TAB_H / 2, 0);
@@ -489,29 +469,38 @@ static void build_tabs(lv_obj_t *parent)
         lv_label_set_text(s_tab_label[i], text[i]);
         lv_obj_center(s_tab_label[i]);
     }
+
+    /* Right end of the tab row: the hint for the dashboard, the Home Assistant
+       freshness for the devices tab. The footer belongs to the identity line
+       (IP and version) on both. */
+    s_hint = lv_label_create(scr);
+    lv_obj_set_style_text_font(s_hint, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(s_hint, UI_MUTED, 0);
+    lv_obj_set_style_text_letter_space(s_hint, 1, 0);
+    lv_obj_set_style_text_opa(s_hint, LV_OPA_70, 0);
+    lv_label_set_text(s_hint, "");
+    lv_obj_align(s_hint, LV_ALIGN_TOP_RIGHT, -UI_MARGIN,
+                 UI_TAB_Y + (UI_TAB_H - lv_font_get_line_height(&lv_font_montserrat_12)) / 2);
 }
 
-static void build_footer(lv_obj_t *parent)
+static void build_footer(lv_obj_t *scr)
 {
+    s_footer_ip = lv_label_create(scr);
+    lv_obj_set_style_text_font(s_footer_ip, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(s_footer_ip, UI_MUTED, 0);
+    lv_obj_set_style_text_letter_space(s_footer_ip, 1, 0);
+    lv_label_set_text(s_footer_ip, "no link");
+    lv_obj_set_pos(s_footer_ip, UI_MARGIN, UI_FOOTER_Y);
+
     /* Which build is on the panel. The console prints the release at boot, but
        the panel is what you look at when the console is not attached, so the
-       build number (git commit count) sits in the footer. Parented to the
-       chrome so it hides with it on the Mac view. */
-    lv_obj_t *version = lv_label_create(parent);
-    lv_obj_set_style_text_font(version, &lv_font_montserrat_12, 0);
-    lv_obj_set_style_text_color(version, UI_MUTED, 0);
-    lv_obj_set_style_text_letter_space(version, 1, 0);
-    lv_obj_set_style_text_opa(version, LV_OPA_70, 0);
-    lv_label_set_text(version, "v" MONITOR_VERSION);
-    lv_obj_align(version, LV_ALIGN_TOP_LEFT, UI_MARGIN, UI_FOOTER_Y);
-
-    s_footer = lv_label_create(parent);
-    lv_obj_set_style_text_font(s_footer, &lv_font_montserrat_12, 0);
-    lv_obj_set_style_text_color(s_footer, UI_MUTED, 0);
-    lv_obj_set_style_text_letter_space(s_footer, 1, 0);
-    lv_obj_set_style_text_opa(s_footer, LV_OPA_60, 0);
-    lv_label_set_text(s_footer, "tap a card for detail");
-    lv_obj_align(s_footer, LV_ALIGN_TOP_RIGHT, -UI_MARGIN, UI_FOOTER_Y);
+       build number (git commit count) sits in the footer. */
+    s_footer_ver = lv_label_create(scr);
+    lv_obj_set_style_text_font(s_footer_ver, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(s_footer_ver, UI_MUTED, 0);
+    lv_obj_set_style_text_letter_space(s_footer_ver, 1, 0);
+    lv_label_set_text(s_footer_ver, "v" MONITOR_VERSION);
+    lv_obj_align(s_footer_ver, LV_ALIGN_TOP_RIGHT, -UI_MARGIN, UI_FOOTER_Y);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -531,14 +520,10 @@ static void update_header(const monitor_snapshot_t *s)
     }
 
     if (s->wifi_connected) {
-        lv_label_set_text(s_ip, s->ip[0] ? s->ip : "link up");
-        char buf[16];
-        snprintf(buf, sizeof(buf), "%d dBm", (int)s->now[METRIC_RSSI]);
-        lv_label_set_text(s_dbm, buf);
+        lv_label_set_text(s_footer_ip, s->ip[0] ? s->ip : "link up");
         lv_obj_set_style_bg_color(s_dot, UI_OK, 0);
     } else {
-        lv_label_set_text(s_ip, "no link");
-        lv_label_set_text(s_dbm, "");
+        lv_label_set_text(s_footer_ip, "no link");
         lv_obj_set_style_bg_color(s_dot, UI_ERR, 0);
     }
 }
@@ -577,16 +562,28 @@ static void on_refresh_timer(lv_timer_t *t)
         monitor_metrics_lock();
         const monitor_snapshot_t *s = monitor_metrics_snapshot();
         update_header(s);
-        if (s_tab_index == TAB_DASHBOARD) {
+        if (!s_devices_tab) {
             update_cards(s);
         }
         monitor_metrics_unlock();
     }
 
-    if (s_tab_index == TAB_DEVICES) {
-        ui_devices_refresh();
-    } else if (s_tab_index == TAB_MAC) {
+    if (s_tab_index == TAB_MAC) {
         ui_mac_refresh();
+        if (s_detail != NULL) {
+            update_detail();
+        }
+        return;
+    }
+
+    if (s_devices_tab) {
+        ui_devices_refresh();
+        char hint[64];
+        ui_devices_status(hint, sizeof(hint));
+        const char *current = lv_label_get_text(s_hint);
+        if (current == NULL || strcmp(current, hint) != 0) {
+            lv_label_set_text(s_hint, hint);
+        }
     } else {
         ui_weather_refresh();
     }
@@ -631,8 +628,6 @@ static void build_screen(void)
     lv_obj_set_style_pad_all(s_chrome, 0, 0);
     lv_obj_set_scrollable(s_chrome, false);
 
-    build_header(s_chrome);
-
     s_tabs = lv_obj_create(scr);
     lv_obj_remove_style_all(s_tabs);
     lv_obj_set_size(s_tabs, BSP_LCD_H_RES, BSP_LCD_V_RES);
@@ -641,6 +636,8 @@ static void build_screen(void)
     lv_obj_set_style_pad_all(s_tabs, 0, 0);
     lv_obj_set_scrollable(s_tabs, false);
     lv_obj_remove_flag(s_tabs, LV_OBJ_FLAG_CLICKABLE);
+
+    build_header(s_chrome);
     build_tabs(s_tabs);
 
     s_page[TAB_DASHBOARD] = build_page(scr);

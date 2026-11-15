@@ -37,6 +37,7 @@
 #define C_DSK     lv_color_hex(0xFFA657)
 #define C_PROC    lv_color_hex(0xFFA657)
 #define C_CACHE   lv_color_hex(0x2F4F66)
+#define C_PROC_BAR lv_color_hex(0x3D2A18)
 #define C_OK      lv_color_hex(0x3FB950)
 #define C_WARN    lv_color_hex(0xD29922)
 #define C_ERR     lv_color_hex(0xF85149)
@@ -44,31 +45,36 @@
 #define SCR_W 800
 #define SCR_H 480
 
-/* Panel geometry, in screen pixels. */
+/* Panel geometry, in screen pixels.
+ *
+ * Left side: CPU over memory over the process table. Right side: one column
+ * with GPU, network and disk, which keeps the wide panels wide and gives the
+ * narrow ones a full-width row per figure. */
 #define CPU_X 6
-#define CPU_Y 36
-#define CPU_W 468
-#define CPU_H 148
-#define MEM_X 478
-#define MEM_Y 36
-#define MEM_W 316
-#define MEM_H 148
-#define GPU_X 6
-#define GPU_Y 188
-#define GPU_W 250
-#define GPU_H 88
-#define NET_X 260
-#define NET_Y 188
-#define NET_W 250
-#define NET_H 88
-#define DSK_X 514
-#define DSK_Y 188
-#define DSK_W 280
-#define DSK_H 88
+#define CPU_Y 34
+#define CPU_W 552
+#define CPU_H 150
+#define MEM_X 6
+#define MEM_Y 188
+#define MEM_W 552
+#define MEM_H 112
 #define PRC_X 6
-#define PRC_Y 278
-#define PRC_W 788
-#define PRC_H 196
+#define PRC_Y 304
+#define PRC_W 552
+#define PRC_H 170
+#define PRC_ROWS 7
+#define GPU_X 562
+#define GPU_Y 34
+#define GPU_W 232
+#define GPU_H 142
+#define NET_X 562
+#define NET_Y 180
+#define NET_W 232
+#define NET_H 142
+#define DSK_X 562
+#define DSK_Y 326
+#define DSK_W 232
+#define DSK_H 148
 
 static lv_obj_t *s_root;
 static uint32_t s_last_ms;
@@ -232,11 +238,13 @@ static lv_color_t load_color(float pct)
     return (pct >= 80.0f) ? C_ERR : (pct >= 50.0f) ? C_WARN : C_OK;
 }
 
+/* One label/value cell: key on the left, value right-aligned inside the cell
+   with a gutter, so neighbouring cells cannot collide. */
 static void kv(lv_layer_t *l, int x, int y, int w, const char *key, const char *value,
                lv_color_t color)
 {
-    text(l, &lv_font_montserrat_10, C_MUTED, x, y, w / 2, key, LV_TEXT_ALIGN_LEFT);
-    text_right(l, &lv_font_montserrat_12, color, x + w, y - 1, w / 2, value);
+    text(l, &lv_font_montserrat_10, C_MUTED, x, y, w - 52, key, LV_TEXT_ALIGN_LEFT);
+    text_right(l, &lv_font_montserrat_12, color, x + w, y - 1, 52, value);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -251,8 +259,8 @@ static void draw_header(lv_layer_t *l, const mac_snapshot_t *s)
     text(l, &lv_font_montserrat_12, C_TEXT, 448, 6, 110, s->host[0] ? s->host : "mac",
          LV_TEXT_ALIGN_LEFT);
 
-    snprintf(buf, sizeof(buf), "%.2f %.2f %.2f", s->load[0], s->load[1], s->load[2]);
-    text(l, &lv_font_montserrat_10, C_MUTED, 566, 7, 110, buf, LV_TEXT_ALIGN_LEFT);
+    snprintf(buf, sizeof(buf), "load %.2f %.2f %.2f", s->load[0], s->load[1], s->load[2]);
+    text_right(l, &lv_font_montserrat_10, C_MUTED, SCR_W - 96, 7, 190, buf);
 
     time_t now = time(NULL);
     struct tm tm_local;
@@ -272,35 +280,35 @@ static void draw_cpu(lv_layer_t *l, const mac_snapshot_t *s, float *hist, uint16
 
     char buf[32];
     snprintf(buf, sizeof(buf), "%.0f%%", s->cpu_pct);
-    text(l, &lv_font_montserrat_20, load_color(s->cpu_pct), CPU_X + 8, CPU_Y + 3, 70, buf,
+    text(l, &lv_font_montserrat_20, load_color(s->cpu_pct), CPU_X + 8, CPU_Y + 8, 70, buf,
          LV_TEXT_ALIGN_LEFT);
-    text(l, &lv_font_montserrat_10, C_FAINT, CPU_X + 8 + 56, CPU_Y + 12, 60, "total",
+    text(l, &lv_font_montserrat_10, C_FAINT, CPU_X + 8 + 56, CPU_Y + 17, 60, "total",
          LV_TEXT_ALIGN_LEFT);
 
-    snprintf(buf, sizeof(buf), "%uP · %uE", (unsigned)s->p_count,
-             (unsigned)(s->core_count > s->p_count ? s->core_count - s->p_count : 0));
-    text_right(l, &lv_font_montserrat_10, C_FAINT, CPU_X + CPU_W - 8, CPU_Y + 12, 90, buf);
+    snprintf(buf, sizeof(buf), "%uP / %uE / %u cores", (unsigned)s->p_count,
+             (unsigned)(s->core_count > s->p_count ? s->core_count - s->p_count : 0),
+             (unsigned)s->core_count);
+    text_right(l, &lv_font_montserrat_10, C_FAINT, CPU_X + CPU_W - 8, CPU_Y + 17, 160, buf);
 
-    spark(l, CPU_X + 6, CPU_Y + 28, CPU_W - 12, 46, hist, hist_n, C_CPU);
+    spark(l, CPU_X + 6, CPU_Y + 32, CPU_W - 12, 40, hist, hist_n, C_CPU);
 
     const int col_w = (CPU_W - 12) / 2;
     for (uint8_t i = 0; i < s->core_count && i < MAC_CORES_MAX; i++) {
         const int col = (i < 7) ? 0 : 1;
         const int row = (i < 7) ? i : (int)i - 7;
         const int x = CPU_X + 6 + col * col_w;
-        const int y = CPU_Y + 78 + row * 10;
-        const float load = s->core_pct[i] * 0.01f;
+        const int y = CPU_Y + 76 + row * 10;
 
         snprintf(buf, sizeof(buf), "C%u", (unsigned)i);
         text(l, &lv_font_montserrat_10, C_MUTED, x, y - 1, 22, buf, LV_TEXT_ALIGN_LEFT);
 
-        bar(l, x + 20, y, 112, 5, load, (i < s->p_count) ? C_OK : C_NET);
+        bar(l, x + 22, y, 150, 5, s->core_pct[i] * 0.01f, (i < s->p_count) ? C_OK : C_NET);
 
         snprintf(buf, sizeof(buf), "%.0f", s->core_pct[i]);
-        text_right(l, &lv_font_montserrat_10, C_TEXT, x + 166, y - 1, 28, buf);
+        text_right(l, &lv_font_montserrat_10, C_TEXT, x + 206, y - 1, 30, buf);
 
         snprintf(buf, sizeof(buf), "%u", (unsigned)s->core_mhz[i]);
-        text_right(l, &lv_font_montserrat_10, C_FAINT, x + 212, y - 1, 40, buf);
+        text_right(l, &lv_font_montserrat_10, C_FAINT, x + 262, y - 1, 44, buf);
     }
 }
 
@@ -310,24 +318,24 @@ static void draw_mem(lv_layer_t *l, const mac_snapshot_t *s)
 
     const float total = s->mem.total_kb > 0 ? s->mem.total_kb : 1.0f;
     const float used = s->mem.used_kb;
-    char buf[64];
+    char buf[48], buf2[48];
 
     snprintf(buf, sizeof(buf), "%.0f%%", 100.0f * used / total);
-    text(l, &lv_font_montserrat_20, C_TEXT, MEM_X + 8, MEM_Y + 3, 70, buf, LV_TEXT_ALIGN_LEFT);
+    text(l, &lv_font_montserrat_20, C_TEXT, MEM_X + 8, MEM_Y + 8, 70, buf, LV_TEXT_ALIGN_LEFT);
 
-    char total_s[16];
+    char used_s[16], total_s[16];
+    fmt_kb(used_s, sizeof(used_s), used);
     fmt_kb(total_s, sizeof(total_s), total);
-    snprintf(buf, sizeof(buf), "%s total", total_s);
-    text_right(l, &lv_font_montserrat_10, C_FAINT, MEM_X + MEM_W - 8, MEM_Y + 12, 120, buf);
+    snprintf(buf, sizeof(buf), "%s of %s", used_s, total_s);
+    text_right(l, &lv_font_montserrat_10, C_FAINT, MEM_X + MEM_W - 8, MEM_Y + 17, 160, buf);
 
-    /* Stacked segments across the bar: app, cached, wired, compressed, free. */
-    const int bx = MEM_X + 8;
-    const int bw = MEM_W - 16;
-    int bx_cur = bx;
-    const int by = MEM_Y + 30;
     /* Used first (app + wired + compressed, the figure in the headline), then
        the reclaimable cache as a dim tail, so the bright part of the bar agrees
        with the percentage. */
+    const int bx = MEM_X + 8;
+    const int bw = MEM_W - 16;
+    int bx_cur = bx;
+    const int by = MEM_Y + 34;
     const struct {
         float kb;
         lv_color_t color;
@@ -346,34 +354,27 @@ static void draw_mem(lv_layer_t *l, const mac_snapshot_t *s)
         }
     }
 
-    const int row_x[2] = {MEM_X + 8, MEM_X + 8 + (MEM_W - 16) / 2};
-    const int col_w = (MEM_W - 16) / 2;
+    const int col_w = (MEM_W - 24) / 2;
+    const int row_x[2] = {MEM_X + 8, MEM_X + 8 + col_w + 8};
 
     fmt_kb(buf, sizeof(buf), s->mem.app_kb);
-    kv(l, row_x[0], MEM_Y + 48, col_w, "app", buf, C_TEXT);
+    kv(l, row_x[0], MEM_Y + 50, col_w, "app", buf, C_TEXT);
     fmt_kb(buf, sizeof(buf), s->mem.cached_kb);
-    kv(l, row_x[1], MEM_Y + 48, col_w, "cached", buf, C_TEXT);
+    kv(l, row_x[1], MEM_Y + 50, col_w, "cached", buf, C_TEXT);
 
     fmt_kb(buf, sizeof(buf), s->mem.wired_kb);
-    kv(l, row_x[0], MEM_Y + 66, col_w, "wired", buf, C_TEXT);
+    kv(l, row_x[0], MEM_Y + 68, col_w, "wired", buf, C_TEXT);
     fmt_kb(buf, sizeof(buf), s->mem.comp_kb);
-    kv(l, row_x[1], MEM_Y + 66, col_w, "compressed", buf, C_TEXT);
+    kv(l, row_x[1], MEM_Y + 68, col_w, "comp", buf, C_TEXT);
 
     fmt_kb(buf, sizeof(buf), s->mem.free_kb);
-    kv(l, row_x[0], MEM_Y + 84, col_w, "free", buf, C_TEXT);
+    kv(l, row_x[0], MEM_Y + 86, col_w, "free", buf, C_TEXT);
 
     char swap_used[24], swap_total[24];
     fmt_kb(swap_used, sizeof(swap_used), s->mem.swap_used_kb);
     fmt_kb(swap_total, sizeof(swap_total), s->mem.swap_total_kb);
-    snprintf(buf, sizeof(buf), "%s/%s", swap_used, swap_total);
-    kv(l, row_x[1], MEM_Y + 84, col_w, "swap", buf, C_TEXT);
-
-    snprintf(buf, sizeof(buf), "%u%%", (unsigned)s->mem.pressure);
-    kv(l, row_x[0], MEM_Y + 102, col_w, "pressure", buf,
-       s->mem.pressure > 60 ? C_ERR : (s->mem.pressure > 30 ? C_WARN : C_OK));
-
-    fmt_kb(buf, sizeof(buf), used);
-    kv(l, row_x[0], MEM_Y + 122, col_w, "used", buf, C_FAINT);
+    snprintf(buf2, sizeof(buf2), "%s/%s", swap_used, swap_total);
+    kv(l, row_x[1], MEM_Y + 86, col_w, "swap", buf2, C_TEXT);
 }
 
 static void draw_gpu(lv_layer_t *l, const mac_snapshot_t *s)
@@ -382,43 +383,43 @@ static void draw_gpu(lv_layer_t *l, const mac_snapshot_t *s)
 
     char buf[32];
     snprintf(buf, sizeof(buf), "%.0f%%", s->gpu_pct);
-    text(l, &lv_font_montserrat_20, C_TEXT, GPU_X + 8, GPU_Y + 3, 70, buf, LV_TEXT_ALIGN_LEFT);
+    text(l, &lv_font_montserrat_20, C_TEXT, GPU_X + 8, GPU_Y + 8, 70, buf, LV_TEXT_ALIGN_LEFT);
     snprintf(buf, sizeof(buf), "%u MHz", (unsigned)s->gpu_mhz);
-    text_right(l, &lv_font_montserrat_10, C_FAINT, GPU_X + GPU_W - 8, GPU_Y + 10, 90, buf);
+    text_right(l, &lv_font_montserrat_10, C_FAINT, GPU_X + GPU_W - 8, GPU_Y + 17, 90, buf);
 
-    bar(l, GPU_X + 8, GPU_Y + 30, GPU_W - 16, 6, s->gpu_pct * 0.01f, C_GPU);
+    bar(l, GPU_X + 8, GPU_Y + 34, GPU_W - 16, 6, s->gpu_pct * 0.01f, C_GPU);
 
+    const int kvw = GPU_W - 16;
     snprintf(buf, sizeof(buf), "%.1f °C", s->cpu_temp_c);
-    kv(l, GPU_X + 8, GPU_Y + 42, (GPU_W - 20) / 2, "cpu", buf, C_TEXT);
+    kv(l, GPU_X + 8, GPU_Y + 50, kvw, "cpu", buf, C_TEXT);
     snprintf(buf, sizeof(buf), "%.1f °C", s->gpu_temp_c);
-    kv(l, GPU_X + 8 + (GPU_W - 20) / 2, GPU_Y + 42, (GPU_W - 20) / 2, "gpu", buf, C_TEXT);
-
+    kv(l, GPU_X + 8, GPU_Y + 68, kvw, "gpu", buf, C_TEXT);
     snprintf(buf, sizeof(buf), "%u rpm", (unsigned)s->fan_rpm);
-    kv(l, GPU_X + 8, GPU_Y + 58, (GPU_W - 20) / 2, "fan", buf, C_TEXT);
+    kv(l, GPU_X + 8, GPU_Y + 86, kvw, "fan", buf, C_TEXT);
     snprintf(buf, sizeof(buf), "%.1f W", s->pkg_w);
-    kv(l, GPU_X + 8 + (GPU_W - 20) / 2, GPU_Y + 58, (GPU_W - 20) / 2, "pkg", buf, C_TEXT);
+    kv(l, GPU_X + 8, GPU_Y + 104, kvw, "pkg", buf, C_TEXT);
 }
 
 static void draw_net(lv_layer_t *l, const mac_snapshot_t *s, const float *rx, const float *tx,
                      uint16_t n)
 {
-    char right[24];
-    snprintf(right, sizeof(right), "%s", s->net.iface[0] ? s->net.iface : "");
-    panel(l, NET_X, NET_Y, NET_W, NET_H, "net", C_NET, right);
+    /* The interface name rides in the title: the corner is where the download
+       figure sits, and the two collided on a 232 px panel. */
+    char title[24];
+    snprintf(title, sizeof(title), "net %s", s->net.iface[0] ? s->net.iface : "");
+    panel(l, NET_X, NET_Y, NET_W, NET_H, title, C_NET, NULL);
 
     char buf[32];
     fmt_rate(buf, sizeof(buf), s->net.rx_bps);
-    text(l, &lv_font_montserrat_10, C_MEM, NET_X + 8, NET_Y + 6, 110, "down", LV_TEXT_ALIGN_LEFT);
-    text_right(l, &lv_font_montserrat_10, C_MEM, NET_X + NET_W - 8, NET_Y + 6, 120, buf);
+    text(l, &lv_font_montserrat_10, C_MEM, NET_X + 8, NET_Y + 8, 60, "down", LV_TEXT_ALIGN_LEFT);
+    text_right(l, &lv_font_montserrat_10, C_MEM, NET_X + NET_W - 8, NET_Y + 8, 130, buf);
 
     fmt_rate(buf, sizeof(buf), s->net.tx_bps);
-    text(l, &lv_font_montserrat_10, C_NET, NET_X + 8, NET_Y + 34, 110, "up", LV_TEXT_ALIGN_LEFT);
-    text_right(l, &lv_font_montserrat_10, C_NET, NET_X + NET_W - 8, NET_Y + 34, 120, buf);
+    text(l, &lv_font_montserrat_10, C_NET, NET_X + 8, NET_Y + 72, 60, "up", LV_TEXT_ALIGN_LEFT);
+    text_right(l, &lv_font_montserrat_10, C_NET, NET_X + NET_W - 8, NET_Y + 72, 130, buf);
 
-    /* Two short graphs sharing the rx/tx history. */
-    spark(l, NET_X + 8, NET_Y + 20, NET_W - 16, 12, rx, n, C_MEM);
-    spark(l, NET_X + 8, NET_Y + 48, NET_W - 16, 12, tx, n, C_NET);
-
+    spark(l, NET_X + 8, NET_Y + 24, NET_W - 16, 42, rx, n, C_MEM);
+    spark(l, NET_X + 8, NET_Y + 88, NET_W - 16, 42, tx, n, C_NET);
 }
 
 static void draw_disk(lv_layer_t *l, const mac_snapshot_t *s)
@@ -430,20 +431,20 @@ static void draw_disk(lv_layer_t *l, const mac_snapshot_t *s)
     char buf[32];
 
     snprintf(buf, sizeof(buf), "%.0f%% used", 100.0f * used / total);
-    text_right(l, &lv_font_montserrat_12, C_TEXT, DSK_X + DSK_W - 8, DSK_Y + 4, 120, buf);
+    text(l, &lv_font_montserrat_12, C_TEXT, DSK_X + 8, DSK_Y + 8, DSK_W - 16, buf,
+         LV_TEXT_ALIGN_LEFT);
 
-    bar(l, DSK_X + 8, DSK_Y + 26, DSK_W - 16, 8, used / total, C_DSK);
+    bar(l, DSK_X + 8, DSK_Y + 34, DSK_W - 16, 8, used / total, C_DSK);
 
+    const int kvw = DSK_W - 16;
     char u[16], f[16], t[16];
     fmt_kb(u, sizeof(u), used);
     fmt_kb(f, sizeof(f), s->disk.free_kb);
     fmt_kb(t, sizeof(t), total);
-    text(l, &lv_font_montserrat_10, C_MUTED, DSK_X + 8, DSK_Y + 42, 130, "used", LV_TEXT_ALIGN_LEFT);
-    text_right(l, &lv_font_montserrat_10, C_TEXT, DSK_X + DSK_W - 8, DSK_Y + 42, 80, u);
-    text(l, &lv_font_montserrat_10, C_MUTED, DSK_X + 8, DSK_Y + 58, 130, "free", LV_TEXT_ALIGN_LEFT);
-    text_right(l, &lv_font_montserrat_10, C_TEXT, DSK_X + DSK_W - 8, DSK_Y + 58, 80, f);
-    snprintf(buf, sizeof(buf), "%s APFS · /", t);
-    text(l, &lv_font_montserrat_10, C_FAINT, DSK_X + 8, DSK_Y + 74, DSK_W - 16, buf,
+    kv(l, DSK_X + 8, DSK_Y + 52, kvw, "used", u, C_TEXT);
+    kv(l, DSK_X + 8, DSK_Y + 70, kvw, "free", f, C_TEXT);
+    kv(l, DSK_X + 8, DSK_Y + 88, kvw, "total", t, C_TEXT);
+    text(l, &lv_font_montserrat_10, C_FAINT, DSK_X + 8, DSK_Y + 112, kvw, "APFS /",
          LV_TEXT_ALIGN_LEFT);
 }
 
@@ -452,14 +453,15 @@ static void draw_procs(lv_layer_t *l, const mac_snapshot_t *s)
     panel(l, PRC_X, PRC_Y, PRC_W, PRC_H, "proc", C_PROC, NULL);
 
     char buf[32];
-    snprintf(buf, sizeof(buf), "%u of %u", (unsigned)s->proc_count, (unsigned)s->proc_total);
+    const uint8_t shown = s->proc_count < PRC_ROWS ? s->proc_count : PRC_ROWS;
+    snprintf(buf, sizeof(buf), "%u of %u", (unsigned)shown, (unsigned)s->proc_total);
     text_right(l, &lv_font_montserrat_10, C_FAINT, PRC_X + PRC_W - 8, PRC_Y - 6, 120, buf);
 
     const int x0 = PRC_X + 8;
-    const int pid_r = x0 + 44;
-    const int name_x = x0 + 52;
-    const int name_w = 560;
-    const int cpu_r = x0 + 660;
+    const int pid_r = x0 + 46;
+    const int name_x = x0 + 54;
+    const int name_w = 300;
+    const int cpu_r = x0 + 428;
     const int mem_r = x0 + PRC_W - 16;
 
     text(l, &lv_font_montserrat_10, C_MUTED, x0, PRC_Y + 8, 44, "PID", LV_TEXT_ALIGN_LEFT);
@@ -468,18 +470,18 @@ static void draw_procs(lv_layer_t *l, const mac_snapshot_t *s)
     text_right(l, &lv_font_montserrat_10, C_MUTED, mem_r, PRC_Y + 8, 70, "MEM");
     rect(l, x0, PRC_Y + 22, PRC_W - 16, 1, C_LINE, 0);
 
-    for (uint8_t i = 0; i < s->proc_count && i < MAC_PROCS_MAX; i++) {
+    for (uint8_t i = 0; i < s->proc_count && i < PRC_ROWS; i++) {
         const mac_proc_t *p = &s->procs[i];
-        const int y = PRC_Y + 30 + i * 20;
+        const int y = PRC_Y + 30 + i * 19;
 
         /* Faint CPU bar behind the row, the way btop's proc_cpu_graphs look. */
-        const int bw = (int)(p->cpu * 5.2f);
+        const int bw = (int)(p->cpu * 3.0f);
         if (bw > 0) {
-            rect(l, name_x, y, bw > 520 ? 520 : bw, 15, C_PROC, 0);
+            rect(l, name_x, y, bw > 480 ? 480 : bw, 14, C_PROC_BAR, 0);
         }
 
         snprintf(buf, sizeof(buf), "%d", (int)p->pid);
-        text_right(l, &lv_font_montserrat_10, C_FAINT, pid_r, y + 1, 44, buf);
+        text_right(l, &lv_font_montserrat_10, C_FAINT, pid_r, y + 1, 46, buf);
         text(l, &lv_font_montserrat_10, C_TEXT, name_x, y + 1, name_w, p->name, LV_TEXT_ALIGN_LEFT);
 
         snprintf(buf, sizeof(buf), "%.0f", p->cpu);

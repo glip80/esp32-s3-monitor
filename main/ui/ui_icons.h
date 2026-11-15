@@ -26,6 +26,18 @@ typedef enum {
     UI_ICON_WIFI,     /*!< LVGL symbol, for the link pill */
     UI_ICON_DROPLET,  /*!< humidity, weather sub-row      */
     UI_ICON_WIND,     /*!< wind, weather sub-row          */
+    /* Device kinds, used by the active-devices tiles. */
+    UI_ICON_PLUG,     /*!< switch, socket, input_boolean */
+    UI_ICON_BULB,     /*!< light                         */
+    UI_ICON_FAN,      /*!< fan, humidifier               */
+    UI_ICON_CURTAIN,  /*!< cover: curtain, blind, shutter*/
+    UI_ICON_GARAGE,   /*!< cover: garage, gate           */
+    UI_ICON_TV,       /*!< media player                  */
+    UI_ICON_FLAME,    /*!< climate, water heater         */
+    UI_ICON_LOCK,     /*!< lock                          */
+    UI_ICON_VACUUM,   /*!< vacuum                        */
+    UI_ICON_DOOR,     /*!< door/window/motion sensor     */
+    UI_ICON_BELL,     /*!< siren                         */
 } ui_icon_t;
 
 /**
