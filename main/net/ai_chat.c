@@ -354,10 +354,16 @@ static void run_turn(const char *prompt)
 
             /* A cold load keeps the headers back for 13-18 s, so they are
                waited for in slices as well: one blocking call would swallow a
-               tap for the length of the socket timeout. */
+               tap for the length of the socket timeout. The slice timeout is
+               this code's own doing and IDF logs it at WARN every time
+               ("Connection timed out before data was ready"), which would put a
+               dozen alarming lines in the console for a load that is going
+               exactly as expected, so that one tag is quiet for the wait. */
+            esp_log_level_set("HTTP_CLIENT", ESP_LOG_ERROR);
             while (esp_http_client_fetch_headers(client) == -ESP_ERR_HTTP_EAGAIN &&
                    !s_cancel && esp_timer_get_time() < deadline) {
             }
+            esp_log_level_set("HTTP_CLIENT", ESP_LOG_WARN);
 
             const int status = esp_http_client_get_status_code(client);
             if (s_cancel) {
