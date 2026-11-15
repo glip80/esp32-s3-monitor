@@ -155,12 +155,18 @@ static void bar(lv_layer_t *l, int x, int y, int w, int h, float frac, lv_color_
 }
 
 /* Line graph of an arbitrary value array; the max in the window sets the scale. */
+/* btop-style graph: the area under the curve is a field of 2 px dots with a
+   1 px gap between rows, dimmed, and the curve itself is a bright dotted edge.
+   An antialiased polyline was the first attempt; at 552 px wide it read as a
+   hairline on the panel, nothing like btop.
+
+   Rows are merged into runs, so the cost is about a dozen rects per row rather
+   than one per sample. */
 static void spark(lv_layer_t *l, int x, int y, int w, int h, const float *v, uint16_t n,
                   lv_color_t color)
 {
     rect(l, x, y, w, h, C_PANEL, 0);
-    rect(l, x, y + h / 2, w, 1, C_TRACK, 0);
-    if (n < 2 || w < 2) {
+    if (n < 2 || w < 2 || h < 3) {
         return;
     }
 
@@ -171,24 +177,44 @@ static void spark(lv_layer_t *l, int x, int y, int w, int h, const float *v, uin
         }
     }
 
-    static lv_point_precise_t pts[MAC_HISTORY];
     const uint16_t count = (n > MAC_HISTORY) ? MAC_HISTORY : n;
-    for (uint16_t i = 0; i < count; i++) {
-        const int px = x + (int)((int32_t)i * (w - 1) / (count - 1));
-        int py = y + h - 1 - (int)(v[i] / max * (float)(h - 1));
-        if (py < y) {
-            py = y;
+    const lv_color_t body = lv_color_mix(color, lv_color_black(), 120);
+
+    for (int row = 0; row + 2 <= h; row += 3) {
+        const int y_row = y + h - 2 - row;
+        const int need = (y + h - 1) - y_row;
+        int run = -1;
+        for (uint16_t i = 0; i < count; i++) {
+            const int height = (int)(v[i] / max * (float)(h - 1) + 0.5f);
+            const bool on = height >= need;
+            if (on && run < 0) {
+                run = (int)i;
+            }
+            if (run >= 0 && (!on || i + 1 == count)) {
+                const int last = on ? (int)i : (int)i - 1;
+                const int x1 = x + run * (w - 1) / (count - 1);
+                const int x2 = x + last * (w - 1) / (count - 1);
+                /* 2 px dots with a 2 px gap: a solid run at this size reads as
+                   a filled block, which is what the first attempt looked like. */
+                for (int px = x1; px <= x2; px += 4) {
+                    const int cw = (x2 - px + 1 < 2) ? (x2 - px + 1) : 2;
+                    rect(l, px, y_row, cw, 2, body, 0);
+                }
+                run = -1;
+            }
         }
-        lv_point_precise_set(&pts[i], px, py);
     }
 
-    lv_draw_line_dsc_t d;
-    lv_draw_line_dsc_init(&d);
-    d.color = color;
-    d.width = 1;
-    d.points = pts;
-    d.point_cnt = count;
-    lv_draw_line(l, &d);
+    /* Dotted edge: a bright cap every other sample, so the curve stays legible
+       against the dim fill. */
+    for (uint16_t i = 0; i < count; i += 2) {
+        int height = (int)(v[i] / max * (float)(h - 1) + 0.5f);
+        if (height > h - 1) {
+            height = h - 1;
+        }
+        const int px = x + (int)((int32_t)i * (w - 1) / (count - 1));
+        rect(l, px, y + h - 1 - height, 2, 2, color, 0);
+    }
 }
 
 /* Panel frame with the title notched into the top border, btop style. */

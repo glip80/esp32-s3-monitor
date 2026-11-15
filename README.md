@@ -295,7 +295,10 @@ to the top edge and is lifted above the panels, so any tab — including the way
 back — is one tap away. `MONITOR_UI_START_MAC` boots straight into it.
 
 The view draws itself in one `LV_EVENT_DRAW_MAIN` callback — bars, graphs and
-table rows are rects and lines. A widget per cell would cost 20+ KB of the
+table rows are rects and lines. The graphs are btop's dotted fields: 2 px dots
+on a 3 px row pitch, merged into runs, with a brighter dotted edge along the
+curve; a polyline or a solid fill both read as a hairline or a block on a 7"
+panel. A widget per cell would cost 20+ KB of the
 ~25 KB internal heap this board has free, and LVGL's bundled unscii fonts only
 cover ASCII 0x20–0x7F, so braille and box-drawing glyphs are not an option
 either.
