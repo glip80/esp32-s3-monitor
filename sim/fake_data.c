@@ -14,13 +14,14 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "fake_data.h"
 #include "ha_client.h"
 #include "metrics.h"
 #include "weather.h"
 
-#define FAKE_HA_MAX 6
+#define FAKE_HA_MAX 8
 
 static pthread_mutex_t s_metrics_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t s_weather_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -99,6 +100,25 @@ int ha_device_count(void)
     return s_device_count;
 }
 
+int ha_active_count(void)
+{
+    int active = 0;
+    for (int i = 0; i < s_device_count; i++) {
+        if (s_devices[i].active) {
+            active++;
+        }
+    }
+    return active;
+}
+
+/* The panel posts to Home Assistant; here the call is accepted and dropped. */
+esp_err_t ha_call(const char *entity_id, const char *service)
+{
+    (void)entity_id;
+    (void)service;
+    return ESP_OK;
+}
+
 int ha_age_s(void)
 {
     return s_ha_online ? s_ha_age_s : -1;
@@ -112,12 +132,22 @@ bool ha_online(void)
 /* ------------------------------------------------------------------------- */
 /* Scenario                                                                   */
 /* ------------------------------------------------------------------------- */
-static void set_device(int i, const char *entity, const char *name, const char *state, ha_kind_t kind)
+static void set_device(int i, const char *entity, const char *name, const char *state,
+                       ha_kind_t kind, const char *device_class, bool active)
 {
     snprintf(s_devices[i].entity_id, sizeof(s_devices[i].entity_id), "%s", entity);
     snprintf(s_devices[i].name, sizeof(s_devices[i].name), "%s", name);
     snprintf(s_devices[i].state, sizeof(s_devices[i].state), "%s", state);
+    snprintf(s_devices[i].device_class, sizeof(s_devices[i].device_class), "%s", device_class);
+
+    /* Domain is the text before the dot: switch.boiler -> switch. */
+    const char *dot = strchr(entity, '.');
+    const size_t len = (dot != NULL) ? (size_t)(dot - entity) : strlen(entity);
+    snprintf(s_devices[i].domain, sizeof(s_devices[i].domain), "%.*s", (int)len, entity);
+
     s_devices[i].kind = kind;
+    s_devices[i].active = active;
+    s_devices[i].available = true;
 }
 
 void fake_data_init(uint32_t now_ms)
@@ -129,10 +159,13 @@ void fake_data_init(uint32_t now_ms)
     snprintf(s_snapshot.remote_host, sizeof(s_snapshot.remote_host), "nas:9100");
 
     ha_lock();
-    set_device(0, "switch.boiler", "Boiler", "on", HA_KIND_CLIMATE);
-    set_device(1, "light.desk", "Desk lamp", "on", HA_KIND_LOAD);
-    set_device(2, "cover.garage", "Garage door", "open", HA_KIND_COVER);
-    set_device(3, "media_player.tv", "Living room TV", "playing", HA_KIND_MEDIA);
+    /* Four doing something, two idle: the tab dims what is not active. */
+    set_device(0, "switch.boiler", "Boiler", "on", HA_KIND_CLIMATE, "switch", true);
+    set_device(1, "light.desk", "Desk lamp", "on", HA_KIND_LOAD, "light", true);
+    set_device(2, "cover.garage", "Garage door", "open", HA_KIND_COVER, "garage", true);
+    set_device(3, "media_player.tv", "Living room TV", "playing", HA_KIND_MEDIA, "tv", true);
+    set_device(4, "light.hall", "Hall light", "off", HA_KIND_LOAD, "light", false);
+    set_device(5, "sensor.porch", "Porch motion", "idle", HA_KIND_SENSOR, "motion", false);
     ha_unlock();
 
     fake_data_preset(0);
@@ -173,10 +206,10 @@ void fake_data_preset(int preset)
     }
     s_paused = false;
 
-    s_device_count = s_busy ? FAKE_HA_MAX : 4;
+    s_device_count = s_busy ? FAKE_HA_MAX : 6;
     if (s_busy) {
-        set_device(4, "lock.front", "Front door", "unlocked", HA_KIND_LOCK);
-        set_device(5, "vacuum.robot", "Robot vacuum", "cleaning", HA_KIND_VACUUM);
+        set_device(6, "lock.front", "Front door", "unlocked", HA_KIND_LOCK, "lock", true);
+        set_device(7, "vacuum.robot", "Robot vacuum", "cleaning", HA_KIND_VACUUM, "vacuum", true);
     }
     ha_unlock();
 
