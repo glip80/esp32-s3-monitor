@@ -4,6 +4,7 @@ idf_component_register(
     SRCS
         "main.c"
         "metrics.c"
+        "metrics_view.c"
         "diag.c"
         "bsp/ch422g.c"
         "bsp/i2c_sweep.c"
@@ -12,6 +13,7 @@ idf_component_register(
         "net/monitor_wifi.c"
         "net/monitor_remote.c"
         "net/weather.c"
+        "net/weather_text.c"
         "net/ha_client.c"
         "net/http_service.c"
         "ui/ui_dashboard.c"

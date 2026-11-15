@@ -43,11 +43,6 @@ static void refresh_network_fields(monitor_snapshot_t *s)
     }
 }
 
-static void push_history(monitor_snapshot_t *s, metric_id_t id)
-{
-    s->history[id][s->history_head] = s->now[id];
-}
-
 /* ------------------------------------------------------------------------- */
 /* Sampler                                                                    */
 /* ------------------------------------------------------------------------- */
@@ -85,13 +80,7 @@ static void sampler_task(void *arg)
 
         refresh_network_fields(&s_snapshot);
 
-        for (int id = 0; id < METRIC_COUNT; id++) {
-            push_history(&s_snapshot, (metric_id_t)id);
-        }
-        s_snapshot.history_head = (uint16_t)((s_snapshot.history_head + 1) % MONITOR_HISTORY_LEN);
-        if (s_snapshot.history_count < MONITOR_HISTORY_LEN) {
-            s_snapshot.history_count++;
-        }
+        monitor_metrics_store_sample(&s_snapshot);
 
         monitor_metrics_unlock();
 
@@ -117,25 +106,6 @@ const monitor_snapshot_t *monitor_metrics_snapshot(void)
     return &s_snapshot;
 }
 
-uint16_t monitor_metrics_history(metric_id_t id, float *out, uint16_t max)
-{
-    if (id >= METRIC_COUNT || out == NULL || max == 0) {
-        return 0;
-    }
-
-    uint16_t n = 0;
-    monitor_metrics_lock();
-    const uint16_t count = s_snapshot.history_count;
-    const uint16_t head = s_snapshot.history_head;
-    /* Oldest sample sits at head when the ring is full, at 0 otherwise. */
-    const uint16_t start = (count == MONITOR_HISTORY_LEN) ? head : 0;
-    for (uint16_t i = 0; i < count && n < max; i++) {
-        out[n++] = s_snapshot.history[id][(start + i) % MONITOR_HISTORY_LEN];
-    }
-    monitor_metrics_unlock();
-    return n;
-}
-
 void monitor_metrics_set_remote(float value, bool valid, const char *label)
 {
     monitor_metrics_lock();
@@ -145,32 +115,6 @@ void monitor_metrics_set_remote(float value, bool valid, const char *label)
         snprintf(s_snapshot.remote_host, sizeof(s_snapshot.remote_host), "%s", label);
     }
     monitor_metrics_unlock();
-}
-
-const char *monitor_metric_name(metric_id_t id)
-{
-    switch (id) {
-    case METRIC_SOC_TEMP: return "SOC";
-    case METRIC_HEAP:     return "HEAP";
-    case METRIC_PSRAM:    return "PSRAM";
-    case METRIC_RSSI:     return "WIFI SIGNAL";
-    case METRIC_UPTIME:   return "UPTIME";
-    case METRIC_REMOTE:   return "REMOTE";
-    default:              return "?";
-    }
-}
-
-const char *monitor_metric_unit(metric_id_t id)
-{
-    switch (id) {
-    case METRIC_SOC_TEMP: return "\u00b0C";
-    case METRIC_HEAP:     return "KiB";
-    case METRIC_PSRAM:    return "KiB";
-    case METRIC_RSSI:     return "dBm";
-    case METRIC_UPTIME:   return "";
-    case METRIC_REMOTE:   return "";
-    default:              return "";
-    }
 }
 
 esp_err_t monitor_metrics_start(void)
