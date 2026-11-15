@@ -239,12 +239,14 @@ static lv_color_t load_color(float pct)
 }
 
 /* One label/value cell: key on the left, value right-aligned inside the cell
-   with a gutter, so neighbouring cells cannot collide. */
+   with a gutter. The value box is 84 px because a narrower one made eight
+   characters ("1374 rpm") wrap onto the line below. */
 static void kv(lv_layer_t *l, int x, int y, int w, const char *key, const char *value,
                lv_color_t color)
 {
-    text(l, &lv_font_montserrat_10, C_MUTED, x, y, w - 52, key, LV_TEXT_ALIGN_LEFT);
-    text_right(l, &lv_font_montserrat_12, color, x + w, y - 1, 52, value);
+    const int vw = (w / 2 < 84) ? w / 2 : 84;
+    text(l, &lv_font_montserrat_10, C_MUTED, x, y, w - vw - 4, key, LV_TEXT_ALIGN_LEFT);
+    text_right(l, &lv_font_montserrat_12, color, x + w, y - 1, vw, value);
 }
 
 /* ------------------------------------------------------------------------- */
