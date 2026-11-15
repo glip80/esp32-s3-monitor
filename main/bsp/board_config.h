@@ -13,6 +13,8 @@
 #include "sdkconfig.h"
 #include "soc/gpio_num.h"
 
+#include "board_geometry.h"
+
 /* ------------------------------------------------------------------------- */
 /* I2C bus -- expander, touch controller and the external I2C header.         */
 /* Default 47/48 for the 7C; override in menuconfig if a different board.     */
@@ -51,9 +53,8 @@
 /* ------------------------------------------------------------------------- */
 /* RGB LCD panel: 800x480, 16-bit parallel RGB565.                            */
 /* G5/G6 live on GPIO9/GPIO8 here; GPIO47/48 are the I2C bus on this board.   */
+/* Size comes from board_geometry.h, shared with the host simulator.          */
 /* ------------------------------------------------------------------------- */
-#define BSP_LCD_H_RES           800
-#define BSP_LCD_V_RES           480
 #define BSP_LCD_PIXEL_CLOCK_HZ  (16 * 1000 * 1000)
 #define BSP_LCD_BPP             16
 #define BSP_LCD_DATA_WIDTH      16
@@ -94,4 +95,3 @@
 /* Dashboard timing                                                           */
 /* ------------------------------------------------------------------------- */
 #define MONITOR_SAMPLE_PERIOD_MS 1000
-#define MONITOR_HISTORY_LEN      60
