@@ -127,10 +127,10 @@ int sim_run_headless(const sim_opts_t *opts)
     lv_display_set_buffers(disp, s_fb, NULL, s_w * s_h * 2u, LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(disp, flush_cb);
 
-    const bool tap = opts->tap_x >= 0 && opts->tap_y >= 0;
+    const bool tap = opts->tap_count > 0;
     if (tap) {
-        s_touch.x = opts->tap_x;
-        s_touch.y = opts->tap_y;
+        s_touch.x = opts->tap_x[0];
+        s_touch.y = opts->tap_y[0];
         lv_indev_t *indev = lv_indev_create();
         if (indev == NULL) {
             ESP_LOGE(TAG, "no indev for the synthetic tap");
@@ -146,10 +146,20 @@ int sim_run_headless(const sim_opts_t *opts)
     }
 
     for (int i = 0; i < opts->frames; i++) {
-        /* One 100 ms step with the finger down, released on the next: enough for
-           LVGL to deliver a click, short enough not to look like a long press. */
+        /* Each tap is one 100 ms step with the finger down and the next step up:
+           enough for LVGL to deliver a click, short enough to read as a tap. The
+           second point lands two thirds in, so a tab can open before an action. */
         if (tap) {
-            s_touch.pressed = (i == opts->frames / 2);
+            const int first = opts->frames / 3;
+            s_touch.pressed = false;
+            for (int t = 0; t < opts->tap_count; t++) {
+                const int at = first + t * (opts->frames / 3);
+                if (i == at) {
+                    s_touch.x = opts->tap_x[t];
+                    s_touch.y = opts->tap_y[t];
+                    s_touch.pressed = true;
+                }
+            }
         }
         sim_tick_advance(STEP_MS);
         fake_data_tick(sim_now_ms());

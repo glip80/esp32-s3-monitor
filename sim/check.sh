@@ -48,4 +48,11 @@ if cmp -s "$tmp/p0.ppm" "$tmp/tap.ppm"; then
     exit 1
 fi
 
-echo "check: ok - deterministic frame, 4 dashboard scenarios, 3 camera-wall states, tap opens the weather detail"
+"$bin" --shot "$tmp/tab.ppm" --frames 600 --tap 230,75 >/dev/null
+"$bin" --shot "$tmp/action.ppm" --frames 600 --tap 230,75 --tap 94,240 >/dev/null
+if cmp -s "$tmp/tab.ppm" "$tmp/action.ppm"; then
+    echo "check: FAIL - tapping a device action changed nothing" >&2
+    exit 1
+fi
+
+echo "check: ok - deterministic frame, 4 dashboard scenarios, 3 camera-wall states, weather tap, a device action round-trips"
