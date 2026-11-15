@@ -22,8 +22,9 @@ typedef struct {
     const char *shot_path;  /*!< where --shot writes; default sim-shot.ppm  */
     int frames;             /*!< headless steps of 100 ms of virtual time   */
     int preset;             /*!< fake-data scenario, see fake_data_preset() */
-    int tap_x;              /*!< headless: half-way tap at this point        */
-    int tap_y;
+    int tap_x[2];           /*!< headless: up to two taps, at 1/3 and 2/3   */
+    int tap_y[2];
+    int tap_count;
 } sim_opts_t;
 
 /* Monotonic milliseconds; the headless backend drives it by hand. */
