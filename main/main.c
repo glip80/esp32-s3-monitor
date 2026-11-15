@@ -16,6 +16,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "ha_client.h"
+#include "ai_chat.h"
 #include "http_service.h"
 #include "metrics.h"
 #include "monitor_remote.h"
@@ -151,6 +152,15 @@ void app_main(void)
     if (ha_err != ESP_OK && ha_err != ESP_ERR_INVALID_STATE) {
         ESP_LOGW(TAG, "Home Assistant feed off: %s", esp_err_to_name(ha_err));
     }
+
+    /* The AI tab last: it needs the link the block above brought up, and its
+       view store is PSRAM so it cannot starve internal RAM. No URL or key is a
+       valid configuration, not an error. */
+    const esp_err_t ai_err = ai_chat_start();
+    if (ai_err != ESP_OK && ai_err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "AI chat off: %s", esp_err_to_name(ai_err));
+    }
+    log_heap("after ai");
 
     /* A freshly updated image boots as PENDING_VERIFY and has to be confirmed,
        or the bootloader rolls it back on the next reset. Reaching the steady

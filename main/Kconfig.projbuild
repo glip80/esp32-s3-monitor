@@ -80,6 +80,46 @@ config MONITOR_HA_PERIOD_S
     range 5 3600
     default 30
 
+config MONITOR_AI_URL
+    string "oMLX base URL (empty = the AI tab stays offline)"
+    default "http://192.168.68.104:8088"
+    help
+        Base URL of the local oMLX server, without /v1. The tab posts to
+        <url>/v1/chat/completions with stream:true. oMLX listens on 8088 here,
+        not the documented default 8000 -- port 8000 on this network belongs to
+        another service.
+
+config MONITOR_AI_KEY
+    string "oMLX API key"
+    default ""
+    help
+        oMLX rejects requests beyond loopback without a bearer key. The LAN key
+        is in ~/.omlx/lan_api_key.txt. Keep it out of shared sdkconfig files.
+
+config MONITOR_AI_MODEL
+    string "Model id"
+    default "Qwen3.6-35B-A3B-OptiQ-4bit"
+    help
+        Any id from GET /v1/models on the same server.
+
+config MONITOR_AI_PERSONA
+    string "Assistant persona (one phrase)"
+    default "Pixl, the face on a 7-inch home instrument panel"
+
+config MONITOR_AI_MAX_TOKENS
+    int "Reply token budget"
+    range 16 400
+    default 120
+
+config MONITOR_AI_TIMEOUT_S
+    int "Socket timeout (seconds)"
+    range 10 180
+    default 60
+    help
+        Must cover a cold model load, which was measured at 13-18 s: oMLX does
+        not send response headers until the model is resident.
+
+
 config MONITOR_HTTP_ENABLE
     bool "Serve the dashboard page, /api/metrics and /update over HTTP"
     default y

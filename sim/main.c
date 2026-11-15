@@ -24,12 +24,15 @@ static uint32_t tick_cb(void)
 
 static void usage(void)
 {
-    printf("usage: sim [--shot FILE] [--frames N] [--preset 0-3] [--tap X,Y]\n"
+    printf("usage: sim [--shot FILE] [--frames N] [--preset 0-3] [--tab N]\n"
+           "           [--face N] [--tap X,Y ...]\n"
            "\n"
            "  --shot FILE    render headless, write a PPM, exit\n"
            "  --frames N     headless steps of 100 ms of virtual time (default 200)\n"
            "  --preset N     0 nominal, 1 hot + starved heap, 2 offline, 3 busy\n"
-           "  --tap X,Y      headless: press the screen there half-way through\n"
+           "  --tab N        start on tab 0 dashboard, 1 devices, 2 AI\n"
+           "  --face N       force the orb emotion 0 neutral .. 6 sleepy\n"
+           "  --tap X,Y      synthetic tap; repeat up to 4 times, in order\n"
            "\n"
            "window keys: q quit, 0-3 scenario, w toggle wifi, space freeze\n");
 }
@@ -52,14 +55,19 @@ static void parse_tap(const char *text, sim_opts_t *opts)
 {
     int x = -1;
     int y = -1;
+    if (opts->taps >= 4) {
+        fprintf(stderr, "sim: at most 4 --tap arguments\n");
+        exit(2);
+    }
     if (sscanf(text, "%d,%d", &x, &y) != 2 ||
         x < 0 || x >= BSP_LCD_H_RES || y < 0 || y >= BSP_LCD_V_RES) {
         fprintf(stderr, "sim: --tap wants X,Y inside %dx%d, got '%s'\n",
                 BSP_LCD_H_RES, BSP_LCD_V_RES, text);
         exit(2);
     }
-    opts->tap_x = x;
-    opts->tap_y = y;
+    opts->tap_x[opts->taps] = x;
+    opts->tap_y[opts->taps] = y;
+    opts->taps++;
 }
 
 int main(int argc, char **argv)
@@ -69,8 +77,9 @@ int main(int argc, char **argv)
         .shot_path = "sim-shot.ppm",
         .frames = 200,
         .preset = 0,
-        .tap_x = -1,
-        .tap_y = -1,
+        .tab = -1,
+        .face = -1,
+        .taps = 0,
     };
 
     for (int i = 1; i < argc; i++) {
@@ -83,6 +92,10 @@ int main(int argc, char **argv)
             opts.preset = parse_int(argv[++i], "--preset", 0, 3);
         } else if (strcmp(argv[i], "--tap") == 0 && i + 1 < argc) {
             parse_tap(argv[++i], &opts);
+        } else if (strcmp(argv[i], "--tab") == 0 && i + 1 < argc) {
+            opts.tab = parse_int(argv[++i], "--tab", 0, 2);
+        } else if (strcmp(argv[i], "--face") == 0 && i + 1 < argc) {
+            opts.face = parse_int(argv[++i], "--face", 0, 6);
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             usage();
             return 0;

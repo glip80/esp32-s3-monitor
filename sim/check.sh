@@ -5,6 +5,10 @@
 # scenarios differ, and when a tap changes the pixels. The binary itself refuses
 # to write a frame that is one flat colour (see frame_looks_drawn()).
 #
+# The AI assertions are the interesting ones: the sheet frame and the typed
+# frame can only differ if a key press actually reached the textarea, because
+# SEND is disabled while the draft is empty.
+#
 set -eu
 
 bin=./build/sim
@@ -36,4 +40,37 @@ if cmp -s "$tmp/p0.ppm" "$tmp/tap.ppm"; then
     exit 1
 fi
 
-echo "check: ok - deterministic frame, 4 distinct scenarios, tap opens the weather detail"
+# --- AI tab -----------------------------------------------------------------
+# 3rd tab, empty state.
+"$bin" --shot "$tmp/ai.ppm" --tab 2 --frames "$frames" >/dev/null
+if cmp -s "$tmp/p0.ppm" "$tmp/ai.ppm"; then
+    echo "check: FAIL - --tab 2 rendered the dashboard" >&2
+    exit 1
+fi
+
+# Tap the ASK SOMETHING field: the keyboard sheet must appear.
+"$bin" --shot "$tmp/ai_sheet.ppm" --tab 2 --tap 460,402 --frames "$frames" >/dev/null
+if cmp -s "$tmp/ai.ppm" "$tmp/ai_sheet.ppm"; then
+    echo "check: FAIL - tapping the field did not open the keyboard sheet" >&2
+    exit 1
+fi
+
+# Sheet -> "q" -> SEND. A missed key leaves SEND disabled on an empty draft and
+# the frame stays identical to ai_sheet.ppm, so this only passes if the key
+# press landed in the textarea and the message went through.
+"$bin" --shot "$tmp/ai_typed.ppm" --tab 2 \
+    --tap 460,402 --tap 137,200 --tap 628,138 --frames "$frames" >/dev/null
+if cmp -s "$tmp/ai_sheet.ppm" "$tmp/ai_typed.ppm"; then
+    echo "check: FAIL - keyboard path produced no message ('q' did not reach the textarea)" >&2
+    exit 1
+fi
+
+# A quick prompt must produce a reply (the fake streams one over ~2.2 s).
+"$bin" --shot "$tmp/ai_chip.ppm" --tab 2 --tap 352,356 --frames "$frames" >/dev/null
+if cmp -s "$tmp/ai.ppm" "$tmp/ai_chip.ppm"; then
+    echo "check: FAIL - tapping a quick prompt produced no reply" >&2
+    exit 1
+fi
+
+echo "check: ok - deterministic frame, 4 distinct scenarios, weather tap, AI tab,"
+echo "           keyboard sheet, typed message, quick-prompt reply"

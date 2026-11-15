@@ -19,6 +19,7 @@
 #include "lvgl.h"
 #include "sim.h"
 #include "ui_dashboard.h"
+#include "ui_visual.h"
 
 #define STEP_MS 100
 #define MIN_DISTINCT_COLORS 16
@@ -127,10 +128,10 @@ int sim_run_headless(const sim_opts_t *opts)
     lv_display_set_buffers(disp, s_fb, NULL, s_w * s_h * 2u, LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(disp, flush_cb);
 
-    const bool tap = opts->tap_x >= 0 && opts->tap_y >= 0;
+    const bool tap = opts->taps > 0;
     if (tap) {
-        s_touch.x = opts->tap_x;
-        s_touch.y = opts->tap_y;
+        s_touch.x = opts->tap_x[0];
+        s_touch.y = opts->tap_y[0];
         lv_indev_t *indev = lv_indev_create();
         if (indev == NULL) {
             ESP_LOGE(TAG, "no indev for the synthetic tap");
@@ -140,16 +141,34 @@ int sim_run_headless(const sim_opts_t *opts)
         lv_indev_set_read_cb(indev, touch_read_cb);
     }
 
+
     if (ui_dashboard_create() != ESP_OK) {
         ESP_LOGE(TAG, "ui_dashboard_create failed");
         return 1;
+    }
+
+    if (opts->tab >= 0) {
+        ui_dashboard_set_tab(opts->tab);
+    }
+    if (opts->face >= 0) {
+        ui_visual_set_emotion((ai_emotion_t)opts->face);
     }
 
     for (int i = 0; i < opts->frames; i++) {
         /* One 100 ms step with the finger down, released on the next: enough for
            LVGL to deliver a click, short enough not to look like a long press. */
         if (tap) {
-            s_touch.pressed = (i == opts->frames / 2);
+            /* Up to four taps, spread over the last two thirds of the run so
+               each one lands after the previous screen has settled. */
+            s_touch.pressed = false;
+            for (int t = 0; t < opts->taps; t++) {
+                const int at = opts->frames * (35 + 15 * t) / 100;
+                if (i == at) {
+                    s_touch.x = opts->tap_x[t];
+                    s_touch.y = opts->tap_y[t];
+                    s_touch.pressed = true;
+                }
+            }
         }
         sim_tick_advance(STEP_MS);
         fake_data_tick(sim_now_ms());
