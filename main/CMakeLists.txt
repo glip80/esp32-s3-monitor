@@ -15,11 +15,13 @@ idf_component_register(
         "net/mac_poll.c"
         "net/weather.c"
         "net/ha_client.c"
+        "net/cam_client.c"
         "net/http_service.c"
         "ui/ui_dashboard.c"
         "ui/ui_mac.c"
         "ui/ui_weather.c"
         "ui/ui_devices.c"
+        "ui/ui_cameras.c"
         "ui/ui_icons.c"
         "ui/lv_mem_psram.c"
     INCLUDE_DIRS "." "bsp" "net" "ui" "${CMAKE_BINARY_DIR}/generated"
@@ -36,6 +38,7 @@ idf_component_register(
         app_update
         bootloader_support
         json
+        esp_new_jpeg
         lvgl
         esp_lcd_touch
         esp_lcd_touch_gt911

@@ -10,9 +10,11 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "fake_data.h"
+#include "cam_client.h"
 #include "ha_client.h"
 #include "metrics.h"
 #include "sdkconfig.h"
@@ -20,15 +22,22 @@
 #include "weather.h"
 
 #define FAKE_HA_MAX 6
+#define FAKE_CAM_MAX 4
 
 static pthread_mutex_t s_metrics_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t s_weather_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t s_ha_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t s_cam_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static monitor_snapshot_t s_snapshot;
 static weather_data_t s_weather;
 static ha_device_t s_devices[FAKE_HA_MAX];
 static int s_device_count;
+static cam_info_t s_cam_infos[FAKE_CAM_MAX];
+static uint16_t *s_cam_frames[FAKE_CAM_MAX];
+static uint32_t s_cam_seq[FAKE_CAM_MAX];
+static bool s_cams_online = true;
+static uint32_t s_last_cam_ms;
 
 static uint32_t s_epoch_ms;
 static uint32_t s_last_sample_ms;
@@ -192,6 +201,149 @@ esp_err_t ha_start(void)
 }
 
 /* ------------------------------------------------------------------------- */
+/* Cameras                                                                    */
+/* ------------------------------------------------------------------------- */
+static uint16_t rgb565(int r, int g, int b)
+{
+    return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+}
+
+/* Four deterministic scenes: a sky gradient, a ground band, a sun and a car
+   crossing the horizon. Different hues per camera; no rand(), so a --shot run
+   reproduces the same wall twice. */
+static void paint_frame(int idx, float t)
+{
+    static const int sky[FAKE_CAM_MAX][3] = {
+        {34, 62, 98}, {22, 48, 74}, {44, 36, 82}, {18, 56, 70},
+    };
+    static const int ground[FAKE_CAM_MAX][3] = {
+        {40, 56, 36}, {46, 42, 30}, {30, 46, 38}, {42, 50, 32},
+    };
+    uint16_t *px = s_cam_frames[idx];
+    const int horizon = CAM_FRAME_H * 3 / 5;
+
+    for (int y = 0; y < CAM_FRAME_H; y++) {
+        const bool below = y >= horizon;
+        const float v = below
+            ? (float)(y - horizon) / (float)(CAM_FRAME_H - horizon)
+            : (float)y / (float)horizon;
+        const int *base = below ? ground[idx] : sky[idx];
+        const int r = below ? base[0] + (int)(10.0f * v)
+                            : base[0] + (int)(46.0f * v);
+        const int g = below ? base[1] + (int)(8.0f * v)
+                            : base[1] + (int)(26.0f * v);
+        const int b = below ? base[2] + (int)(6.0f * v)
+                            : base[2] - (int)(18.0f * v);
+        const uint16_t row = rgb565(r, g, b);
+        for (int x = 0; x < CAM_FRAME_W; x++) {
+            px[y * CAM_FRAME_W + x] = row;
+        }
+    }
+
+    /* Sun. */
+    const int cx = 46 + idx * 78;
+    const int cy = 26 + (idx % 2) * 10;
+    for (int y = cy - 13; y <= cy + 13; y++) {
+        for (int x = cx - 13; x <= cx + 13; x++) {
+            if (x < 0 || y < 0 || x >= CAM_FRAME_W || y >= CAM_FRAME_H) {
+                continue;
+            }
+            if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= 169) {
+                px[y * CAM_FRAME_W + x] = rgb565(250, 226, 152);
+            }
+        }
+    }
+
+    /* A car crossing left to right, slower on the far cameras. */
+    const int car = (int)(t * (16.0f + 4.0f * (float)idx) + idx * 90.0f)
+                    % (CAM_FRAME_W + 60) - 30;
+    const int top = horizon - 13;
+    for (int y = top; y < horizon; y++) {
+        for (int x = car; x < car + 38; x++) {
+            if (x < 0 || x >= CAM_FRAME_W) {
+                continue;
+            }
+            const int shade = (y < top + 4) ? 26 : 0;
+            px[y * CAM_FRAME_W + x] = rgb565(150 + shade, 56 + shade, 48 + shade);
+        }
+    }
+
+    /* A thin bright edge shows liveness even when the scene is still. */
+    const int edge = (int)(fmodf(t * 9.0f + (float)(idx * 47), (float)CAM_FRAME_W));
+    for (int y = horizon; y < horizon + 22; y++) {
+        px[y * CAM_FRAME_W + edge] = rgb565(200, 210, 190);
+    }
+}
+
+static void cam_tick(uint32_t now_ms)
+{
+    if (now_ms - s_last_cam_ms < 1000u) {
+        return;
+    }
+    s_last_cam_ms = now_ms;
+    const float t = (float)(now_ms - s_epoch_ms) / 1000.0f;
+    pthread_mutex_lock(&s_cam_lock);
+    for (int i = 0; i < FAKE_CAM_MAX; i++) {
+        if (s_cam_frames[i] != NULL) {
+            paint_frame(i, t);
+            s_cam_seq[i]++;
+        }
+    }
+    pthread_mutex_unlock(&s_cam_lock);
+}
+
+void cam_lock(void)
+{
+    pthread_mutex_lock(&s_cam_lock);
+}
+
+void cam_unlock(void)
+{
+    pthread_mutex_unlock(&s_cam_lock);
+}
+
+const cam_info_t *cam_infos(void)
+{
+    return s_cam_infos;
+}
+
+int cam_count(void)
+{
+    return FAKE_CAM_MAX;
+}
+
+const uint16_t *cam_frame(int index, uint32_t *seq)
+{
+    if (index < 0 || index >= FAKE_CAM_MAX) {
+        return NULL;
+    }
+    if (seq != NULL) {
+        *seq = s_cam_seq[index];
+    }
+    return s_cam_frames[index];
+}
+
+int cam_age_s(void)
+{
+    return 3;
+}
+
+bool cam_online(void)
+{
+    return s_cams_online;
+}
+
+bool cam_configured(void)
+{
+    return true;
+}
+
+esp_err_t cam_start(void)
+{
+    return ESP_OK;
+}
+
+/* ------------------------------------------------------------------------- */
 /* Scenario                                                                   */
 /* ------------------------------------------------------------------------- */
 static void set_device(int i, const char *entity, const char *name, const char *state, ha_kind_t kind)
@@ -270,6 +422,27 @@ void fake_data_init(uint32_t now_ms)
     set_device(3, "media_player.tv", "Living room TV", "playing", HA_KIND_MEDIA);
     ha_unlock();
 
+    static const char *cam_ids[FAKE_CAM_MAX] = {
+        "cam-01", "hik-01", "hik-02", "hik-03",
+    };
+    static const char *cam_names[FAKE_CAM_MAX] = {
+        "CAM-01", "Back Garden", "Inside Lower", "Main Garden",
+    };
+    cam_lock();
+    for (int i = 0; i < FAKE_CAM_MAX; i++) {
+        snprintf(s_cam_infos[i].id, sizeof(s_cam_infos[i].id), "%s", cam_ids[i]);
+        snprintf(s_cam_infos[i].name, sizeof(s_cam_infos[i].name), "%s",
+                 cam_names[i]);
+        s_cam_infos[i].online = true;
+        s_cam_infos[i].recording = (i == 1); /* Back Garden is recording */
+        s_cam_frames[i] = calloc(CAM_FRAME_BYTES, 1);
+        s_cam_seq[i] = 0;
+    }
+    cam_unlock();
+    s_cams_online = true;
+    s_last_cam_ms = now_ms - 1000u;
+    cam_tick(now_ms);
+
     fake_data_preset(0);
 }
 
@@ -317,6 +490,14 @@ void fake_data_preset(int preset)
         s_weather.wind_kmh = 12.4f;
     }
     weather_unlock();
+
+    cam_lock();
+    s_cams_online = (preset != 2);
+    for (int i = 0; i < FAKE_CAM_MAX; i++) {
+        s_cam_infos[i].online = s_cams_online;
+        s_cam_infos[i].recording = s_cams_online && i == 1;
+    }
+    cam_unlock();
 
     monitor_metrics_lock();
     s_snapshot.wifi_connected = s_wifi;
@@ -381,4 +562,6 @@ void fake_data_tick(uint32_t now_ms)
         s_weather.hourly[i] = 20.0f + 6.0f * sinf((hour - 6.0f) / 24.0f * 6.2831853f);
     }
     weather_unlock();
+
+    cam_tick(now_ms);
 }

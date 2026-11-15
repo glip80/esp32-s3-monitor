@@ -14,21 +14,24 @@ LVGL 9.
 
 ## What it does
 
-- Two tabs on the 800×480 panel. **Dashboard** carries six live cards — SoC
+- Four tabs on the 800×480 panel. **Dashboard** carries six live cards — SoC
   temperature, free internal heap, free PSRAM, Wi-Fi RSSI, uptime and the
   Herzliya weather. **Devices** is a grid of square tiles, one per Home
   Assistant device: the active half is lit, idle entities are dimmed and
-  offline ones are greyed with `NO DATA`.
+  offline ones are greyed with `NO DATA`. **Cameras** is a 2×2 wall of stills
+  from the cam-dashboard service, refreshed every 15 s with a `LIVE`, `REC` or
+  `OFFLINE` badge per tile. **Mac** is a btop-style view of the machine next to
+  the board.
 - Each tile is a button with the glyph for its kind and the action that flips
   its state: `TURN OFF` / `TURN ON`, `LOCK` / `UNLOCK`, `PAUSE` / `PLAY`, and
   for a cover three square buttons — open, stop, close. A door or motion
   sensor has nothing to actuate and reads `STATUS`.
 - Header: the configured dashboard name, and the clock on the right with the
   link dot beside it. Footer: the board's IP on the left and
-  `v1.3.0 · ota_0 · ESP-IDF v5.5.6` on the right.
+  `v1.5.0 · ota_0 · ESP-IDF v5.5.6` on the right.
 - Tap any metric card for the last 60 samples as a line chart with min/avg/max;
   tap the weather card for the next 24 hours of temperature.
-- A third tab, **MAC**, is a btop-style view of the Mac this board sits next to:
+- The fourth tab, **MAC**, is a btop-style view of the Mac this board sits next to:
   per-core CPU with MHz, memory breakdown, GPU utilisation and temperatures,
   network rates, disk use and the eight busiest processes. It keeps the tab
   strip, so switching back to the dashboard is one tap.
@@ -329,6 +332,34 @@ sensors, locks, vacuum. Only the first 32 survive into PSRAM.
 The token is a bearer credential for the whole instance: it belongs in
 `sdkconfig` (gitignored), never in `sdkconfig.defaults` or a shared copy.
 
+## Cameras
+
+The cameras tab is a wall of four 368×154 tiles, filled from the
+cam-dashboard service on the LAN rather than from the cameras directly: that
+service already owns the Dahua/Hikvision credentials and the RTSP paths. The board polls `<url>/api/overview` for names, online state and
+recording flags, then pulls one still per online camera from
+`<url>/api/frame?w=368&h=154` and decodes it to RGB565 in PSRAM with
+`espressif/esp_new_jpeg`. Each tile gets a `LIVE`, `REC`, `WAIT` or `OFFLINE`
+badge over a dark caption strip; a camera that has never delivered a frame
+shows a camera glyph and `NO SIGNAL`, and a camera that was live but has gone
+away keeps its last frame dimmed.
+
+Stills are deliberate: four open MJPEG transcodes would cost the dashboard four
+ffmpeg processes on the camera feeds, and the panel cannot decode four 10 fps
+streams anyway. One request per camera per 15 s is about 100 KB of PSRAM per
+camera (decoded) plus the JPEG body.
+
+| Setting | Default |
+|---|---|
+| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.68.104:8099` |
+| `MONITOR_CAM_USER` | empty — same as the dashboard `DASH_USER` |
+| `MONITOR_CAM_PASSWORD` | empty — same as `DASH_PASSWORD` |
+| `MONITOR_CAM_PERIOD_S` | `15` |
+
+The dashboard password sits in `sdkconfig` (gitignored) like the Home Assistant
+token. Up to six cameras are kept; the 2×2 grid shows the first four and scrolls
+when there are more.
+
 ## Configure
 
 ```sh
@@ -348,6 +379,9 @@ make menuconfig     # Monitor dashboard ->
 - `MONITOR_MACMON_URL` — the `macmon.py` endpoint for the MAC tab, empty means
   the tab stays empty.
 - `MONITOR_MACMON_PERIOD_S` — Mac poll interval, default 2 s.
+- `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD` — the
+  cam-dashboard service for the cameras tab; empty URL leaves it empty.
+- `MONITOR_CAM_PERIOD_S` — camera still interval, default 15 s.
 - `MONITOR_UI_START_MAC` — boot straight into the Mac view instead of the
   dashboard; the tab strip switches either way.
 
@@ -374,6 +408,7 @@ main/
 │   ├── monitor_remote.[ch] optional HTTP JSON poller
 │   ├── weather.[ch]       Open-Meteo poller for the weather card
 │   ├── ha_client.[ch]     Home Assistant states + service calls
+│   ├── cam_client.[ch]    cam-dashboard overview + JPEG stills
 │   ├── http_service.[ch]  dashboard page, /api/metrics, OTA upload
 │   └── mac_poll.[ch]      JSON poller for the MAC tab
 └── ui/
@@ -382,6 +417,7 @@ main/
     ├── ui_dashboard.[ch]  header, tabs, cards, detail chart
     ├── ui_weather.[ch]    weather card and its 24 h detail
     ├── ui_devices.[ch]    active-device tiles and their actions
+    ├── ui_cameras.[ch]    2x2 camera wall with LIVE/REC/OFFLINE badges
     ├── lv_mem_psram.c     LVGL allocator backed by PSRAM
     └── ui_mac.[ch]        btop-style Mac view, drawn with draw primitives
 sim/                       host build: same UI, SDL window, fake data

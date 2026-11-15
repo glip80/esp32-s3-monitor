@@ -12,6 +12,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "cam_client.h"
 #include "mac_stats.h"
 #include "metrics.h"
 
@@ -99,6 +100,24 @@ static esp_err_t api_metrics_get(httpd_req_t *req)
     const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
     const uint32_t mac_age = mac_stamp ? (now_ms - mac_stamp) : 0;
 
+    /* Camera feed: counts only, so /api/metrics shows whether the panel is
+       talking to the cam-dashboard without exposing camera names. */
+    cam_lock();
+    const int cam_total = cam_count();
+    int cam_online_count = 0;
+    const cam_info_t *cams = cam_infos();
+    for (int i = 0; i < cam_total; i++) {
+        if (cams[i].online) {
+            cam_online_count++;
+        }
+    }
+    const int cam_age = cam_age_s();
+    const bool cam_feed = cam_online();
+    const int cam_ready = cam_ready_count();
+    const int cam_fails = cam_fail_count();
+    const int cam_error = cam_last_error();
+    cam_unlock();
+
     size_t off = 0;
     off = put(json, sizeof(json), off, "{\"version\":\"%s\"", version);
     off = put(json, sizeof(json), off, ",\"partition\":\"%s\"", running_label);
@@ -123,6 +142,12 @@ static esp_err_t api_metrics_get(httpd_req_t *req)
     off = put(json, sizeof(json), off, ",\"mac_mem_total_kb\":%.0f", (double)mac_mem_total);
     off = put(json, sizeof(json), off, ",\"mac_poll_ok\":%u,\"mac_poll_fail\":%u",
               (unsigned)mac_ok, (unsigned)mac_fail);
+    off = put(json, sizeof(json), off,
+              ",\"cam_valid\":%s,\"cam_count\":%d,\"cam_online\":%d,\"cam_age_s\":%d",
+              cam_feed ? "true" : "false", cam_total, cam_online_count, cam_age);
+    off = put(json, sizeof(json), off,
+              ",\"cam_frames\":%d,\"cam_fails\":%d,\"cam_err\":%d",
+              cam_ready, cam_fails, cam_error);
     off = put(json, sizeof(json), off, "}");
 
     monitor_metrics_unlock();
