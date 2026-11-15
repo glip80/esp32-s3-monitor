@@ -96,6 +96,10 @@ config MONITOR_AI_KEY
         oMLX rejects requests beyond loopback without a bearer key. The LAN key
         is in ~/.omlx/lan_api_key.txt. Keep it out of shared sdkconfig files.
 
+        Sent as a bearer header over plain HTTP: LAN only, never across the
+        internet, and treat it as a whole-server credential rather than a
+        read-only inference key.
+
 config MONITOR_AI_MODEL
     string "Model id"
     default "Qwen3.6-35B-A3B-OptiQ-4bit"

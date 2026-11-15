@@ -16,9 +16,10 @@
 static const char *TAG = "ai";
 
 #define AI_PUBLISH_MS    80
-#define AI_DEADLINE_US   (90LL * 1000 * 1000) /* a cold model load is 13-18 s */
+/* A cold model load is 13-18 s and the socket timeout must cover it, so the
+   turn deadline is derived from the same setting rather than hard-coded. */
+#define AI_DEADLINE_US   ((int64_t)(CONFIG_MONITOR_AI_TIMEOUT_S + 30) * 1000 * 1000)
 #define AI_HISTORY_MSGS  6
-#define AI_BODY_MAX      4096
 
 typedef struct {
     char base[160];
@@ -26,7 +27,6 @@ typedef struct {
     char auth[96];
     char model[64];
     char system[384];
-    char *body; /*!< PSRAM scratch for the request JSON */
 } ai_ctx_t;
 
 static ai_ctx_t s_ctx;
@@ -220,6 +220,10 @@ static void run_turn(const char *prompt)
         .timeout_ms = CONFIG_MONITOR_AI_TIMEOUT_S * 1000,
         .buffer_size = 1024,
         .buffer_size_tx = 1024,
+        /* Belt and braces: this code uses open/write/fetch_headers/read, which
+           never follows a redirect, but a later refactor to perform() would
+           forward the bearer header to whatever host the server names. */
+        .disable_auto_redirect = true,
     };
 
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
@@ -392,16 +396,18 @@ esp_err_t ai_chat_start(void)
         return ESP_ERR_NO_MEM;
     }
 
-    s_view = heap_caps_calloc(1, sizeof(ai_view_t), MALLOC_CAP_SPIRAM);
-    s_queue = heap_caps_calloc(AI_QUEUE, sizeof(ai_message_t), MALLOC_CAP_SPIRAM);
-    s_ctx.body = heap_caps_malloc(AI_BODY_MAX, MALLOC_CAP_SPIRAM);
-    if (s_view == NULL || s_queue == NULL || s_ctx.body == NULL) {
-        ESP_LOGE(TAG, "no PSRAM for the chat store");
-        return ESP_ERR_NO_MEM;
+    /* Allocated once: an empty URL or key returns early below and leaves the
+       store in place for the UI, and a retry must not allocate a second copy. */
+    if (s_view == NULL) {
+        s_view = heap_caps_calloc(1, sizeof(ai_view_t), MALLOC_CAP_SPIRAM);
+        s_queue = heap_caps_calloc(AI_QUEUE, sizeof(ai_message_t), MALLOC_CAP_SPIRAM);
+        if (s_view == NULL || s_queue == NULL) {
+            ESP_LOGE(TAG, "no PSRAM for the chat store");
+            return ESP_ERR_NO_MEM;
+        }
+        s_view->state = AI_STATE_IDLE;
+        s_view->emotion = AI_EMOTION_NEUTRAL;
     }
-
-    s_view->state = AI_STATE_IDLE;
-    s_view->emotion = AI_EMOTION_NEUTRAL;
 
     snprintf(s_ctx.base, sizeof(s_ctx.base), "%s", CONFIG_MONITOR_AI_URL);
     size_t base_len = strlen(s_ctx.base);
@@ -418,6 +424,11 @@ esp_err_t ai_chat_start(void)
              CONFIG_MONITOR_AI_PERSONA);
 
     if (CONFIG_MONITOR_AI_KEY[0] != '\0') {
+        if (strlen(CONFIG_MONITOR_AI_KEY) + 8 > sizeof(s_ctx.auth)) {
+            ESP_LOGE(TAG, "MONITOR_AI_KEY is %u chars, the buffer holds %u: it will be truncated",
+                     (unsigned)strlen(CONFIG_MONITOR_AI_KEY),
+                     (unsigned)(sizeof(s_ctx.auth) - 8));
+        }
         snprintf(s_ctx.auth, sizeof(s_ctx.auth), "Bearer %s", CONFIG_MONITOR_AI_KEY);
     }
 
