@@ -9,7 +9,7 @@ ACTIVATE ?= $(HOME)/.espressif/tools/activate_idf_v5.5.6.sh
 PORT     ?=
 IDF      = source $(ACTIVATE) >/dev/null 2>&1 && idf.py -B build $(if $(PORT),-p $(PORT),)
 
-.PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports \
+.PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports sim sim-shot \
         macmon-install macmon-status macmon-uninstall macmon-ip
 
 help:
@@ -24,6 +24,8 @@ help:
 	@echo "make macmon-ip      print the Mac address the board should poll"
 	@echo "make menuconfig     configure Wi-Fi and the optional remote endpoint"
 	@echo "make size           component size report"
+	@echo "make sim            run the UI on the host, no flash, no board"
+	@echo "make sim-shot       render one deterministic frame to sim/build/sim-shot.ppm"
 	@echo "make erase          erase the whole flash"
 	@echo "make clean          remove build artefacts (keeps sdkconfig)"
 
@@ -44,6 +46,12 @@ menuconfig:
 
 size:
 	@$(IDF) size
+
+sim:
+	@$(MAKE) -C sim run
+
+sim-shot:
+	@$(MAKE) -C sim shot
 
 ports:
 	@source $(ACTIVATE) >/dev/null 2>&1 && python -m serial.tools.list_ports -v || true
