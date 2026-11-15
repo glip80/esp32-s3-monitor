@@ -110,7 +110,10 @@ static char *build_body(void)
     cJSON_AddItemToArray(msgs, sys);
 
     ai_chat_lock();
-    const int first = (s_view->count > AI_HISTORY_MSGS) ? s_view->count - AI_HISTORY_MSGS : 0;
+    int first = (s_view->count > AI_HISTORY_MSGS) ? s_view->count - AI_HISTORY_MSGS : 0;
+    while (first < s_view->count && !s_view->messages[first].from_user) {
+        first++; /* a window that opens on an assistant turn confuses the model */
+    }
     for (int i = first; i < s_view->count; i++) {
         cJSON *m = cJSON_CreateObject();
         cJSON_AddStringToObject(m, "role", s_view->messages[i].from_user ? "user" : "assistant");
@@ -133,6 +136,20 @@ static void publish_stream(void)
     s_view->state = AI_STATE_STREAMING;
     s_view->emotion = (s_sse.emotion == AI_EMOTION_NONE) ? s_view->emotion : s_sse.emotion;
     snprintf(s_view->streaming, sizeof(s_view->streaming), "%s", ai_sse_visible_text(&s_sse));
+    s_view->revision++;
+    ai_chat_unlock();
+}
+
+/* A cancelled turn is not an error: keep whatever arrived, go back to idle and
+   leave `online` alone (an early cancel never reached the server at all). */
+static void finish_cancelled(void)
+{
+    ai_chat_lock();
+    if (s_sse.len > 0) {
+        push_message(false, s_sse.text);
+    }
+    s_view->state = AI_STATE_IDLE;
+    s_view->streaming[0] = '\0';
     s_view->revision++;
     ai_chat_unlock();
 }
@@ -167,6 +184,8 @@ static void read_stream(esp_http_client_handle_t client, int64_t t0)
     char buf[512];
     int64_t last_pub = 0;
     bool logged_first = false;
+    bool dropped = false;
+    bool warned_drop = false;
     const int64_t deadline = esp_timer_get_time() + AI_DEADLINE_US;
 
     while (!s_cancel && esp_timer_get_time() < deadline) {
@@ -178,6 +197,15 @@ static void read_stream(esp_http_client_handle_t client, int64_t t0)
             const char ch = buf[i];
             if (ch == '\n') {
                 line[ll] = '\0';
+                if (dropped) {
+                    if (!warned_drop) {
+                        warned_drop = true;
+                        ESP_LOGW(TAG, "SSE line over %u bytes dropped", (unsigned)sizeof(line));
+                    }
+                    dropped = false;
+                    ll = 0;
+                    continue;
+                }
                 if (ai_sse_line(&s_sse, line, ll) == 1) {
                     if (!logged_first) {
                         logged_first = true;
@@ -193,6 +221,10 @@ static void read_stream(esp_http_client_handle_t client, int64_t t0)
                 ll = 0;
             } else if (ll + 1 < sizeof(line)) {
                 line[ll++] = ch;
+            } else {
+                /* Past the buffer: drop the whole line rather than hand a
+                   truncated chunk to the parser and silently lose its tail. */
+                dropped = true;
             }
         }
         if (s_sse.done) {
@@ -203,6 +235,7 @@ static void read_stream(esp_http_client_handle_t client, int64_t t0)
         line[ll] = '\0';
         ai_sse_line(&s_sse, line, ll);
     }
+    ai_sse_finish(&s_sse);
     publish_stream();
 }
 
@@ -212,6 +245,11 @@ static void read_stream(esp_http_client_handle_t client, int64_t t0)
 static void run_turn(const char *prompt)
 {
     (void)prompt; /* the prompt is already in the ring */
+
+    if (s_cancel) {
+        finish_cancelled();
+        return;
+    }
 
     char *body = build_body();
     if (body == NULL) {
@@ -298,11 +336,7 @@ static void run_turn(const char *prompt)
     if (s_cancel) {
         /* A cancelled turn keeps whatever text already arrived: the user tapped
            SEND to stop the model, not to lose the sentence on screen. */
-        if (s_sse.len > 0) {
-            finish_turn(true, NULL);
-        } else {
-            finish_turn(false, "cancelled");
-        }
+        finish_cancelled();
     } else if (s_sse.len == 0) {
         finish_turn(false, s_sse.saw_reasoning ? "model only reasoned" : "empty reply");
     } else {
@@ -334,7 +368,6 @@ static void ai_task(void *arg)
     while (true) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         while (dequeue(prompt, sizeof(prompt))) {
-            s_cancel = false;
             run_turn(prompt);
         }
     }
@@ -369,6 +402,9 @@ esp_err_t ai_chat_send(const char *text)
     s_queue[(s_qhead + s_qlen) % AI_QUEUE].from_user = true;
     s_qlen++;
 
+    /* Cleared here, not in the task: a tap between this call and the task
+       waking must survive, because that is exactly the cold-load window. */
+    s_cancel = false;
     s_view->state = AI_STATE_WAITING;
     s_view->started_ms = (uint32_t)(esp_timer_get_time() / 1000);
     s_view->streaming[0] = '\0';
@@ -419,6 +455,10 @@ esp_err_t ai_chat_start(void)
         s_queue = heap_caps_calloc(AI_QUEUE, sizeof(ai_message_t), MALLOC_CAP_SPIRAM);
         if (s_view == NULL || s_queue == NULL) {
             ESP_LOGE(TAG, "no PSRAM for the chat store");
+            heap_caps_free(s_view);
+            heap_caps_free(s_queue);
+            s_view = NULL;
+            s_queue = NULL;
             return ESP_ERR_NO_MEM;
         }
         s_view->state = AI_STATE_IDLE;
@@ -467,6 +507,7 @@ esp_err_t ai_chat_start(void)
     }
 
     s_started = true;
+    s_view->configured = true;
     ESP_LOGI(TAG, "%s model=%s", s_ctx.url, s_ctx.model);
 
 #if CONFIG_MONITOR_AI_SELFTEST

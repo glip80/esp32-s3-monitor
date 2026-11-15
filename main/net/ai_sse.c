@@ -167,6 +167,18 @@ const char *ai_sse_visible_text(const ai_sse_t *s)
     return s->emotion_done ? s->text : "";
 }
 
+void ai_sse_finish(ai_sse_t *s)
+{
+    if (s == NULL || s->emotion_done) {
+        return;
+    }
+    /* The tag is not coming. Settle neutral and keep the text: dropping an
+       unclosed bracket run would turn a truncated reply into "empty reply",
+       which reads as a network failure rather than a cut-off answer. */
+    s->emotion = AI_EMOTION_NEUTRAL;
+    s->emotion_done = true;
+}
+
 int ai_sse_line(ai_sse_t *s, const char *line, size_t len)
 {
     if (s == NULL || line == NULL) {

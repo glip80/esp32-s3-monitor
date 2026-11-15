@@ -212,6 +212,20 @@ static void case_long_bracket(void)
     check("long bracket: kept", strncmp(s.text, "[abcdefghij", 11) == 0, s.text);
 }
 
+static void case_unsettled_tag(void)
+{
+    ai_sse_t s;
+    ai_sse_reset(&s);
+
+    feed_content(&s, "[happy");
+    check("unsettled: held back", ai_sse_visible_text(&s)[0] == '\0', "");
+
+    ai_sse_finish(&s);
+    check("unsettled: settles", s.emotion_done && s.emotion == AI_EMOTION_NEUTRAL,
+          ai_emotion_name(s.emotion));
+    check("unsettled: text kept", strcmp(ai_sse_visible_text(&s), "[happy") == 0, s.text);
+}
+
 int main(int argc, char **argv)
 {
     /* Two streams captured from the real server: one chose [neutral] and one
@@ -233,6 +247,7 @@ int main(int argc, char **argv)
     case_escapes();
     case_tag_whitespace();
     case_long_bracket();
+    case_unsettled_tag();
 
     if (s_failures != 0) {
         printf("ai-test: FAILED (%d)\n", s_failures);

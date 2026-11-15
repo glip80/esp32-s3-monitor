@@ -93,8 +93,10 @@ config MONITOR_AI_KEY
     string "oMLX API key"
     default ""
     help
-        oMLX rejects requests beyond loopback without a bearer key. The LAN key
-        is in ~/.omlx/lan_api_key.txt. Keep it out of shared sdkconfig files.
+        Required: oMLX rejects requests beyond loopback without a bearer key and
+        this firmware has no keyless mode, so an empty key leaves the tab
+        offline. The LAN key is in ~/.omlx/lan_api_key.txt. Keep it out of
+        shared sdkconfig files.
 
         Sent as a bearer header over plain HTTP: LAN only, never across the
         internet, and treat it as a whole-server credential rather than a

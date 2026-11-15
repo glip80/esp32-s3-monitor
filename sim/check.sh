@@ -6,8 +6,8 @@
 # to write a frame that is one flat colour (see frame_looks_drawn()).
 #
 # The AI assertions are the interesting ones: the sheet frame and the typed
-# frame can only differ if a key press actually reached the textarea, because
-# SEND is disabled while the draft is empty.
+# frame can only differ if a key press actually reached the textarea, because an
+# empty draft sends nothing.
 #
 set -eu
 
@@ -48,7 +48,9 @@ if cmp -s "$tmp/p0.ppm" "$tmp/ai.ppm"; then
     exit 1
 fi
 
-# Tap the ASK SOMETHING field: the keyboard sheet must appear.
+# Tap the ASK SOMETHING field. Geometry: the page starts at x=24, the chat column
+# at +248, so the field spans screen x 272..648 and SEND sits at 656..776. 460 is
+# the middle of the field, not the button beside it.
 "$bin" --shot "$tmp/ai_sheet.ppm" --tab 2 --tap 460,402 --frames "$frames" >/dev/null
 if cmp -s "$tmp/ai.ppm" "$tmp/ai_sheet.ppm"; then
     echo "check: FAIL - tapping the field did not open the keyboard sheet" >&2
@@ -75,8 +77,14 @@ fi
 # Ring saturation: the transcript keeps 8 messages, so `count` stops changing
 # after four exchanges. A frame after five turns must still differ from one
 # after four -- that only holds if the page tracks a monotonic sequence.
-"$bin" --shot "$tmp/c4.ppm" --tab 2 --chats 4 --frames 200 >/dev/null
-"$bin" --shot "$tmp/c5.ppm" --tab 2 --chats 5 --frames 260 >/dev/null
+# Same frame count on purpose: the rings and the equalizer advance with the
+# clock, so a different --frames would make the frames differ for reasons that
+# have nothing to do with the transcript.
+# Cropped to the transcript (page x 248..752, y 108..332): the orb outside the
+# crop animates, and the last emotion differs between four and five turns, so a
+# whole-frame comparison would differ for reasons unrelated to the transcript.
+"$bin" --shot "$tmp/c4.ppm" --tab 2 --chats 4 --frames 200 --crop 272,108,504,224 >/dev/null
+"$bin" --shot "$tmp/c5.ppm" --tab 2 --chats 5 --frames 200 --crop 272,108,504,224 >/dev/null
 if cmp -s "$tmp/c4.ppm" "$tmp/c5.ppm"; then
     echo "check: FAIL - the fifth reply did not reach the transcript (ring saturation)" >&2
     exit 1

@@ -70,7 +70,7 @@ Empty URL or key is a valid configuration: the tab renders and the hint reads
 |---|---|---|
 | request task stack (8 KiB) | PSRAM (`xTaskCreateWithCaps`) | 8 KiB |
 | view + 8-message ring | PSRAM | ~3 KiB |
-| FFT scratch (512 complex floats) + window | PSRAM | ~6 KiB |
+| FFT scratch (512 complex floats) + window | PSRAM, **not instantiated yet** | ~10 KiB when voice lands |
 | internal RAM | — | 1–2 KiB transient |
 
 `log_heap("after ai")` prints both pools at boot. The orb is a dozen LVGL objects and no

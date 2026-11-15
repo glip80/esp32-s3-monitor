@@ -42,8 +42,8 @@ static lv_obj_t *s_sheet;      /* input sheet overlay                     */
 static lv_obj_t *s_ta;
 static lv_obj_t *s_kb;
 
-static uint32_t s_last_seq;
-static uint32_t s_last_rev;
+static uint32_t s_last_seq = UINT32_MAX; /* first tick must rebuild */
+static uint32_t s_last_rev = UINT32_MAX;
 static ai_state_t s_last_state = (ai_state_t)-1;
 static ai_emotion_t s_last_emotion = AI_EMOTION_NONE;
 static uint32_t s_sent_tick;
@@ -340,7 +340,6 @@ static void on_tick(lv_timer_t *t)
         return;
     }
 
-    const int count = v->count;
     const uint32_t rev = v->revision;
     const ai_state_t state = v->state;
     const ai_emotion_t emotion = v->emotion;
@@ -465,6 +464,7 @@ void ui_ai_status(char *out, size_t len)
     const ai_view_t *v = ai_chat_view();
     const ai_state_t state = v != NULL ? v->state : AI_STATE_ERROR;
     const bool online = v != NULL && v->online;
+    const bool configured = v != NULL && v->configured;
     const int count = v != NULL ? v->count : 0;
     char err[64];
     snprintf(err, sizeof(err), "%s", v != NULL ? v->error : "");
@@ -490,7 +490,8 @@ void ui_ai_status(char *out, size_t len)
         snprintf(out, len, "%s", err[0] != '\0' ? err : "OFFLINE");
         break;
     default:
-        snprintf(out, len, "%s", (!online && count == 0) ? "OFFLINE - NO oMLX" : "READY");
+        snprintf(out, len, "%s",
+                 (!configured) ? "OFFLINE - NO oMLX" : (online ? "READY" : "READY?"));
         break;
     }
 }

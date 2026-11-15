@@ -28,6 +28,8 @@ typedef struct {
     int tap_y[4];
     int taps;
     int chats;              /*!< send this many prompts, 3.5 s apart        */
+    int crop_x, crop_y;     /*!< write only this rectangle; 0 w = whole frame */
+    int crop_w, crop_h;
 } sim_opts_t;
 
 /* Monotonic milliseconds; the headless backend drives it by hand. */

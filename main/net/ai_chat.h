@@ -51,6 +51,7 @@ typedef struct {
     ai_message_t messages[AI_RING];
     char error[64];                /* empty unless state == ERROR       */
     bool online;                   /* last request reached the server   */
+    bool configured;               /* URL and key were both present     */
     uint32_t started_ms;           /* turn start, for "THINKING 7S"     */
 } ai_view_t;
 

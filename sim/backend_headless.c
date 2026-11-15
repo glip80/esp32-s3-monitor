@@ -77,23 +77,34 @@ static int frame_looks_drawn(void)
     return -1;
 }
 
-static int write_ppm(const char *path)
+static int write_ppm(const char *path, const sim_opts_t *opts)
 {
+    /* A crop lets check.sh assert on one region: comparing whole frames means
+       an animated ring makes every frame differ for reasons unrelated to what
+       the assertion is about. */
+    const uint32_t x0 = (opts->crop_w > 0) ? (uint32_t)opts->crop_x : 0;
+    const uint32_t y0 = (opts->crop_w > 0) ? (uint32_t)opts->crop_y : 0;
+    const uint32_t w = (opts->crop_w > 0) ? (uint32_t)opts->crop_w : s_w;
+    const uint32_t h = (opts->crop_w > 0) ? (uint32_t)opts->crop_h : s_h;
+
     FILE *f = fopen(path, "wb");
     if (f == NULL) {
         ESP_LOGE(TAG, "%s: %s", path, strerror(errno));
         return -1;
     }
 
-    bool ok = fprintf(f, "P6\n%u %u\n255\n", s_w, s_h) > 0;
+    bool ok = fprintf(f, "P6\n%u %u\n255\n", w, h) > 0;
     const uint16_t *px = (const uint16_t *)s_fb;
-    for (uint32_t i = 0; ok && i < s_w * s_h; i++) {
-        const uint8_t rgb[3] = {
-            (uint8_t)(((px[i] >> 11) & 0x1Fu) * 255u / 31u),
-            (uint8_t)(((px[i] >> 5) & 0x3Fu) * 255u / 63u),
-            (uint8_t)((px[i] & 0x1Fu) * 255u / 31u),
-        };
-        ok = fwrite(rgb, 1, sizeof(rgb), f) == sizeof(rgb);
+    for (uint32_t y = 0; ok && y < h; y++) {
+        for (uint32_t x = 0; ok && x < w; x++) {
+            const uint16_t p = px[(y0 + y) * s_w + (x0 + x)];
+            const uint8_t rgb[3] = {
+                (uint8_t)(((p >> 11) & 0x1Fu) * 255u / 31u),
+                (uint8_t)(((p >> 5) & 0x3Fu) * 255u / 63u),
+                (uint8_t)((p & 0x1Fu) * 255u / 31u),
+            };
+            ok = fwrite(rgb, 1, sizeof(rgb), f) == sizeof(rgb);
+        }
     }
 
     /* fclose flushes: a full disk fails here and nowhere else. */
@@ -196,7 +207,7 @@ int sim_run_headless(const sim_opts_t *opts)
         return 3;
     }
 
-    const int rc = write_ppm(opts->shot_path);
+    const int rc = write_ppm(opts->shot_path, opts);
     if (rc == 0) {
         printf("sim: wrote %s (%ux%u, %d steps)\n", opts->shot_path, s_w, s_h, opts->frames);
     }

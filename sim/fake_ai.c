@@ -60,6 +60,7 @@ esp_err_t ai_chat_start(void)
     s_view.emotion = AI_EMOTION_NEUTRAL;
     s_view.state = AI_STATE_IDLE;
     s_view.online = true;
+    s_view.configured = true;
     return ESP_OK;
 }
 

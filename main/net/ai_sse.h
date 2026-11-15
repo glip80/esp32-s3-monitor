@@ -70,6 +70,15 @@ int ai_sse_line(ai_sse_t *s, const char *line, size_t len);
  */
 const char *ai_sse_visible_text(const ai_sse_t *s);
 
+/**
+ * @brief Settle the emotion when the stream ends.
+ *
+ * A reply that starts with "[" and never closes it (or a tag cut off by the
+ * connection) would otherwise leave emotion_done false forever, which hides the
+ * whole turn from the UI. Ending the stream means the tag is not coming.
+ */
+void ai_sse_finish(ai_sse_t *s);
+
 /** @brief Map a tag body ("happy") to an emotion; NONE when unknown. */
 ai_emotion_t ai_emotion_from_tag(const char *tag, size_t len);
 

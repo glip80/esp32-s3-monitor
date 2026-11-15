@@ -292,8 +292,10 @@ model load.
   `chat_template_kwargs.enable_thinking = false` (without it Qwen spends the whole budget
   on reasoning and `delta.content` stays empty). Plain HTTP with a bearer key, LAN only.
 - **Orb:** three counter-rotating `lv_arc` rings, a sphere scaled by the audio level and
-  an 18-band equalizer (`lv_chart`) fed from a 512-point FFT. A dozen objects, no canvas,
-  no image assets.
+  an 18-band equalizer (`lv_chart`). A dozen objects, no canvas, no image assets. The bars
+  are driven by a deterministic spectrum in this version; the 512-point FFT in
+  `bsp/audio_spectrum.c` is wired up with the voice work, when there is real PCM to feed
+  it.
 - **Defaults:** `http://192.168.68.104:8088` (oMLX listens on 8088, not 8000) and
   `Qwen3.6-35B-A3B-OptiQ-4bit`. The key is `~/.omlx/lan_api_key.txt`; empty URL or key
   leaves the tab saying `OFFLINE - NO oMLX`.
@@ -391,11 +393,11 @@ snapshot inside its own timer callback.
   also keep `CONFIG_SPIRAM_XIP_FROM_PSRAM`. Dropping OCT_FLASH brings back the
   "qio mode is selected, will automatically switch" warning and a mode switch at
   every boot.
-- **LVGL must stay at 9.6.** `idf_component.yml` asks for `^9`, so a fresh worktree
-  resolves the newest 9.x; 9.5 dropped the v8 aliases (`lv_obj_set_clickable`,
+- **LVGL is pinned to 9.6.0.** It used to ask for `^9`, which resolves to the newest 9.x
+  on a fresh worktree; 9.5 dropped the v8 aliases (`lv_obj_set_clickable`,
   `lv_obj_set_scrollable`, `lv_obj_set_hidden`) that `ui_dashboard.c` and friends use, and
-  the build dies. `dependencies.lock` pins 9.6.0 but is gitignored — commit it or pin the
-  version in `idf_component.yml` before trusting a clean CI checkout.
+  the build died. `idf_component.yml` now pins the version, so a clean checkout does not
+  depend on the gitignored `dependencies.lock`.
 - **32 MB flash, 4 MB partition.** `CONFIG_ESPTOOLPY_FLASHSIZE_32MB` matches the
   chip; `partitions.csv` still allocates only the first 4 MB, so ~28 MB is unused
   until the OTA layout is decided.
