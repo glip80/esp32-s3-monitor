@@ -1,0 +1,613 @@
+/*
+ * Dashboard UI: a header strip, a two-tab body (six metric cards / active Home
+ * Assistant devices) and a tap-through detail view with the last 60 samples of
+ * whichever card was touched.
+ */
+#include "ui_dashboard.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#include "board_config.h"
+#include "esp_lv_adapter.h"
+#include "esp_log.h"
+#include "lvgl.h"
+#include "metrics.h"
+#include "ui_devices.h"
+#include "ui_icons.h"
+#include "ui_theme.h"
+#include "ui_weather.h"
+
+static const char *TAG = "ui";
+
+#define TAB_DASHBOARD 0
+#define TAB_DEVICES   1
+#define TAB_COUNT     2
+
+typedef struct {
+    metric_id_t id;
+    lv_obj_t *card;
+    lv_obj_t *value;
+    lv_obj_t *unit;
+} card_t;
+
+static card_t s_cards[METRIC_COUNT];
+static lv_obj_t *s_weather_card;
+static lv_obj_t *s_clock;
+static lv_obj_t *s_ip;
+static lv_obj_t *s_dbm;
+static lv_obj_t *s_dot;
+static lv_obj_t *s_footer;
+static lv_obj_t *s_tab[TAB_COUNT];
+static lv_obj_t *s_tab_label[TAB_COUNT];
+static lv_obj_t *s_page[TAB_COUNT];
+static bool s_devices_tab;
+
+/* Detail view */
+static lv_obj_t *s_detail;
+static lv_obj_t *s_detail_stats;
+static lv_obj_t *s_detail_chart;
+static lv_chart_series_t *s_detail_series;
+static metric_id_t s_detail_metric;
+
+/* ------------------------------------------------------------------------- */
+/* Formatting                                                                 */
+/* ------------------------------------------------------------------------- */
+static void to_upper(char *dst, size_t len, const char *src)
+{
+    size_t i = 0;
+    for (; src[i] != '\0' && i + 1 < len; i++) {
+        const char ch = src[i];
+        dst[i] = (ch >= 'a' && ch <= 'z') ? (char)(ch - 'a' + 'A') : ch;
+    }
+    dst[i] = '\0';
+}
+
+static void format_value(metric_id_t id, float value, char *out, size_t len)
+{
+    switch (id) {
+    case METRIC_SOC_TEMP:
+        snprintf(out, len, "%.1f", value);
+        break;
+    case METRIC_UPTIME: {
+        const uint32_t total = (uint32_t)value;
+        const uint32_t h = total / 3600;
+        const uint32_t m = (total % 3600) / 60;
+        if (h > 0) {
+            snprintf(out, len, "%uh%02um", (unsigned)h, (unsigned)m);
+        } else {
+            snprintf(out, len, "%um%02us", (unsigned)m, (unsigned)(total % 60));
+        }
+        break;
+    }
+    case METRIC_REMOTE:
+        snprintf(out, len, "%.3g", value);
+        break;
+    default:
+        snprintf(out, len, "%.0f", value);
+        break;
+    }
+}
+
+static ui_icon_t icon_for(metric_id_t id)
+{
+    switch (id) {
+    case METRIC_SOC_TEMP: return UI_ICON_THERMO;
+    case METRIC_HEAP:     return UI_ICON_MEMORY;
+    case METRIC_PSRAM:    return UI_ICON_SERVER;
+    case METRIC_RSSI:     return UI_ICON_SIGNAL;
+    case METRIC_UPTIME:   return UI_ICON_CLOCK;
+    default:              return UI_ICON_CHIP;
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Detail view                                                                */
+/* ------------------------------------------------------------------------- */
+static void close_detail(void)
+{
+    if (s_detail != NULL) {
+        lv_obj_delete(s_detail);
+        s_detail = NULL;
+        s_detail_chart = NULL;
+        s_detail_series = NULL;
+    }
+}
+
+static void on_back_clicked(lv_event_t *e)
+{
+    (void)e;
+    close_detail();
+}
+
+static lv_obj_t *detail_surface(lv_obj_t *parent, const char *title, const char *close_text)
+{
+    lv_obj_t *back = lv_button_create(parent);
+    lv_obj_set_size(back, 104, 40);
+    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -UI_MARGIN, UI_MARGIN);
+    lv_obj_set_style_bg_color(back, UI_CARD, 0);
+    lv_obj_set_style_bg_opa(back, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(back, 1, 0);
+    lv_obj_set_style_border_color(back, UI_LINE, 0);
+    lv_obj_set_style_radius(back, 12, 0);
+    lv_obj_set_style_shadow_width(back, 0, 0);
+    lv_obj_add_event_cb(back, on_back_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *back_label = lv_label_create(back);
+    lv_label_set_text(back_label, close_text);
+    lv_obj_set_style_text_font(back_label, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(back_label, UI_TEXT, 0);
+    lv_obj_set_style_text_letter_space(back_label, 1, 0);
+    lv_obj_center(back_label);
+
+    lv_obj_t *heading = lv_label_create(parent);
+    lv_obj_set_style_text_font(heading, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(heading, UI_TEXT, 0);
+    lv_obj_set_style_text_letter_space(heading, 1, 0);
+    lv_label_set_text(heading, title);
+    lv_obj_align(heading, LV_ALIGN_TOP_LEFT, UI_MARGIN, UI_MARGIN);
+
+    return back;
+}
+
+static lv_chart_series_t *add_trend_chart(lv_obj_t *parent)
+{
+    lv_obj_t *chart = lv_chart_create(parent);
+    lv_obj_set_size(chart, BSP_LCD_H_RES - 2 * UI_MARGIN, BSP_LCD_V_RES - 220);
+    lv_obj_set_pos(chart, UI_MARGIN, 84);
+    lv_obj_set_style_bg_color(chart, UI_CARD, 0);
+    lv_obj_set_style_bg_opa(chart, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(chart, 1, 0);
+    lv_obj_set_style_border_color(chart, UI_LINE, 0);
+    lv_obj_set_style_radius(chart, 16, 0);
+    lv_obj_set_style_pad_all(chart, 16, 0);
+    lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
+    lv_chart_set_div_line_count(chart, 4, 6);
+    lv_obj_set_style_line_color(chart, UI_LINE, LV_PART_MAIN);
+    lv_obj_set_style_line_opa(chart, LV_OPA_60, LV_PART_MAIN);
+    lv_chart_series_t *series = lv_chart_add_series(chart, UI_ACCENT, LV_CHART_AXIS_PRIMARY_Y);
+    lv_obj_set_style_width(chart, 0, LV_PART_INDICATOR);
+    lv_obj_set_style_height(chart, 0, LV_PART_INDICATOR);
+    lv_obj_set_style_line_width(chart, 3, LV_PART_ITEMS);
+
+    s_detail_chart = chart;
+    return series;
+}
+
+static void open_detail(metric_id_t id)
+{
+    close_detail();
+
+    s_detail_metric = id;
+    s_detail = lv_obj_create(lv_screen_active());
+    lv_obj_remove_style_all(s_detail);
+    lv_obj_set_size(s_detail, BSP_LCD_H_RES, BSP_LCD_V_RES);
+    lv_obj_set_pos(s_detail, 0, 0);
+    lv_obj_set_style_bg_color(s_detail, UI_BG, 0);
+    lv_obj_set_style_bg_opa(s_detail, LV_OPA_COVER, 0);
+    lv_obj_set_scrollable(s_detail, false);
+
+    detail_surface(s_detail, monitor_metric_name(id), "CLOSE");
+    s_detail_series = add_trend_chart(s_detail);
+
+    s_detail_stats = lv_label_create(s_detail);
+    lv_obj_set_style_text_font(s_detail_stats, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(s_detail_stats, UI_MUTED, 0);
+    lv_label_set_text(s_detail_stats, "");
+    lv_obj_set_pos(s_detail_stats, UI_MARGIN, BSP_LCD_V_RES - 76);
+
+    ESP_LOGI(TAG, "detail view open for %s", monitor_metric_name(id));
+}
+
+static void update_detail(void)
+{
+    static float samples[MONITOR_HISTORY_LEN];
+    const uint16_t n = monitor_metrics_history(s_detail_metric, samples, MONITOR_HISTORY_LEN);
+    if (n < 2) {
+        lv_label_set_text(s_detail_stats, "collecting samples...");
+        return;
+    }
+
+    float lo = samples[0], hi = samples[0], sum = 0.0f;
+    for (uint16_t i = 0; i < n; i++) {
+        if (samples[i] < lo) lo = samples[i];
+        if (samples[i] > hi) hi = samples[i];
+        sum += samples[i];
+    }
+    const float avg = sum / (float)n;
+
+    /* Keep a little headroom so a flat line still reads as a line. */
+    float span = hi - lo;
+    if (span < 1.0f) {
+        span = 1.0f;
+    }
+    const int32_t y_min = (int32_t)(lo - span * 0.15f);
+    const int32_t y_max = (int32_t)(hi + span * 0.15f);
+
+    lv_chart_set_point_count(s_detail_chart, n);
+    lv_chart_set_range(s_detail_chart, LV_CHART_AXIS_PRIMARY_Y, y_min, y_max);
+    for (uint16_t i = 0; i < n; i++) {
+        lv_chart_set_value_by_id(s_detail_chart, s_detail_series, i, (int32_t)samples[i]);
+    }
+    lv_chart_refresh(s_detail_chart);
+
+    char buf[96];
+    char vmin[16], vmax[16], vavg[16];
+    format_value(s_detail_metric, lo, vmin, sizeof(vmin));
+    format_value(s_detail_metric, hi, vmax, sizeof(vmax));
+    format_value(s_detail_metric, avg, vavg, sizeof(vavg));
+    snprintf(buf, sizeof(buf), "min %s%s   avg %s%s   max %s%s   (%u samples)",
+             vmin, monitor_metric_unit(s_detail_metric),
+             vavg, monitor_metric_unit(s_detail_metric),
+             vmax, monitor_metric_unit(s_detail_metric),
+             (unsigned)n);
+    lv_label_set_text(s_detail_stats, buf);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Cards                                                                      */
+/* ------------------------------------------------------------------------- */
+static void on_card_clicked(lv_event_t *e)
+{
+    const metric_id_t id = (metric_id_t)(intptr_t)lv_event_get_user_data(e);
+    open_detail(id);
+}
+
+static void create_card(lv_obj_t *parent, metric_id_t id, int col, int row)
+{
+    card_t *c = &s_cards[id];
+    c->id = id;
+    const bool active = (id == METRIC_UPTIME);
+
+    c->card = lv_obj_create(parent);
+    lv_obj_set_scrollable(c->card, false);
+    lv_obj_set_size(c->card, UI_CARD_W, UI_CARD_H);
+    lv_obj_set_pos(c->card, col * (UI_CARD_W + UI_GAP), row * (UI_CARD_H + UI_GAP));
+    lv_obj_set_style_bg_color(c->card, active ? UI_CARD_TOP : UI_CARD, 0);
+    lv_obj_set_style_bg_grad_color(c->card, UI_CARD, 0);
+    lv_obj_set_style_bg_grad_dir(c->card, active ? LV_GRAD_DIR_VER : LV_GRAD_DIR_NONE, 0);
+    lv_obj_set_style_bg_opa(c->card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(c->card, 16, 0);
+    lv_obj_set_style_border_width(c->card, 1, 0);
+    lv_obj_set_style_border_color(c->card, active ? UI_ACCENT : UI_LINE, 0);
+    lv_obj_set_style_pad_all(c->card, 0, 0);
+    if (active) {
+        /* LVGL has no box-shadow; this is the halo the mock shows around the
+           highlighted card. */
+        lv_obj_set_style_shadow_width(c->card, 18, 0);
+        lv_obj_set_style_shadow_color(c->card, UI_ACCENT, 0);
+        lv_obj_set_style_shadow_opa(c->card, 26, 0);
+    }
+    lv_obj_set_clickable(c->card, true);
+    lv_obj_set_style_bg_color(c->card, UI_CARD_TOP, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(c->card, on_card_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)id);
+
+    char name[24];
+    to_upper(name, sizeof(name), monitor_metric_name(id));
+    lv_obj_t *label = lv_label_create(c->card);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(label, active ? UI_ACCENT : UI_MUTED, 0);
+    lv_obj_set_style_text_letter_space(label, 1, 0);
+    lv_label_set_text(label, name);
+    lv_obj_set_pos(label, UI_PAD, 17);
+
+    lv_obj_t *icon = ui_icon_create(c->card, icon_for(id), 14, UI_ACCENT);
+    lv_obj_set_pos(icon, UI_CARD_W - UI_PAD - 14, 16);
+    lv_obj_set_style_opa(icon, LV_OPA_70, 0);
+
+    c->value = lv_label_create(c->card);
+    lv_obj_set_style_text_font(c->value, &lv_font_montserrat_36, 0);
+    lv_obj_set_style_text_color(c->value, UI_TEXT, 0);
+    lv_obj_set_style_text_letter_space(c->value, -1, 0);
+    lv_label_set_text(c->value, "--");
+    const int value_h = lv_font_get_line_height(&lv_font_montserrat_36);
+    lv_obj_set_pos(c->value, UI_PAD, UI_CARD_H - UI_PAD - value_h);
+
+    c->unit = lv_label_create(c->card);
+    lv_obj_set_style_text_font(c->unit, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(c->unit, UI_MUTED, 0);
+    lv_label_set_text(c->unit, monitor_metric_unit(id));
+    lv_obj_align_to(c->unit, c->value, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -5);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Header, tabs, footer                                                       */
+/* ------------------------------------------------------------------------- */
+static void dot_opa_anim(void *obj, int32_t value)
+{
+    lv_obj_set_style_opa((lv_obj_t *)obj, (lv_opa_t)value, 0);
+}
+
+static void start_pulse(lv_obj_t *dot)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, dot);
+    lv_anim_set_values(&a, LV_OPA_COVER, LV_OPA_40);
+    lv_anim_set_duration(&a, 1000);
+    lv_anim_set_playback_duration(&a, 1000);
+    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_set_exec_cb(&a, dot_opa_anim);
+    lv_anim_start(&a);
+}
+
+static lv_obj_t *pill_label(lv_obj_t *pill, const char *text)
+{
+    lv_obj_t *label = lv_label_create(pill);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(label, UI_MUTED, 0);
+    lv_label_set_text(label, text);
+    return label;
+}
+
+static void build_header(lv_obj_t *scr)
+{
+    lv_obj_t *chip = ui_icon_create(scr, UI_ICON_CHIP, 16, UI_ACCENT);
+    lv_obj_set_pos(chip, UI_MARGIN, UI_HEADER_CY - 8);
+
+    lv_obj_t *title = lv_label_create(scr);
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(title, UI_TEXT, 0);
+    lv_obj_set_style_text_letter_space(title, 1, 0);
+    lv_label_set_text(title, "ESP32-S3 MONITOR");
+    lv_obj_set_pos(title, UI_MARGIN + 26,
+                   UI_HEADER_CY - lv_font_get_line_height(&lv_font_montserrat_16) / 2);
+
+    s_clock = lv_label_create(scr);
+    lv_obj_set_style_text_font(s_clock, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(s_clock, UI_TEXT, 0);
+    lv_obj_set_style_text_letter_space(s_clock, 2, 0);
+    lv_label_set_text(s_clock, "--:--:--");
+    lv_obj_align(s_clock, LV_ALIGN_TOP_MID, 0,
+                 UI_HEADER_CY - lv_font_get_line_height(&lv_font_montserrat_24) / 2);
+
+    lv_obj_t *pill = lv_obj_create(scr);
+    lv_obj_remove_style_all(pill);
+    lv_obj_set_size(pill, LV_SIZE_CONTENT, 28);
+    lv_obj_set_style_bg_color(pill, UI_PILL_BG, 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(pill, 14, 0);
+    lv_obj_set_style_pad_left(pill, 12, 0);
+    lv_obj_set_style_pad_right(pill, 12, 0);
+    lv_obj_set_style_pad_column(pill, 8, 0);
+    lv_obj_set_style_pad_ver(pill, 0, 0);
+    lv_obj_set_flex_flow(pill, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(pill, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(pill, false);
+    lv_obj_align(pill, LV_ALIGN_TOP_RIGHT, -UI_MARGIN, UI_HEADER_CY - 14);
+
+    s_dot = lv_obj_create(pill);
+    lv_obj_remove_style_all(s_dot);
+    lv_obj_set_size(s_dot, 8, 8);
+    lv_obj_set_style_radius(s_dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_dot, UI_OK, 0);
+    lv_obj_set_style_bg_opa(s_dot, LV_OPA_COVER, 0);
+    lv_obj_set_scrollable(s_dot, false);
+    start_pulse(s_dot);
+
+    s_ip = pill_label(pill, "no link");
+
+    lv_obj_t *sep = pill_label(pill, "|");
+    lv_obj_set_style_text_opa(sep, LV_OPA_50, 0);
+
+    ui_icon_create(pill, UI_ICON_WIFI, 14, UI_MUTED);
+
+    s_dbm = pill_label(pill, "");
+}
+
+static void set_tab(int index)
+{
+    s_devices_tab = (index == TAB_DEVICES);
+    for (int i = 0; i < TAB_COUNT; i++) {
+        const bool on = (i == index);
+        lv_obj_set_style_bg_opa(s_tab[i], on ? LV_OPA_10 : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_text_color(s_tab_label[i], on ? UI_ACCENT : UI_MUTED, 0);
+        if (on) {
+            lv_obj_set_hidden(s_page[i], false);
+        } else {
+            lv_obj_set_hidden(s_page[i], true);
+        }
+    }
+    lv_label_set_text(s_footer, s_devices_tab ? "" : "tap a card for detail");
+    if (s_devices_tab) {
+        ui_devices_refresh();
+    }
+}
+
+static void on_tab_clicked(lv_event_t *e)
+{
+    set_tab((int)(intptr_t)lv_event_get_user_data(e));
+}
+
+static void build_tabs(lv_obj_t *scr)
+{
+    static const char *text[TAB_COUNT] = {"DASHBOARD", "DEVICES"};
+
+    for (int i = 0; i < TAB_COUNT; i++) {
+        s_tab[i] = lv_button_create(scr);
+        lv_obj_set_size(s_tab[i], UI_TAB_W, UI_TAB_H);
+        lv_obj_set_pos(s_tab[i], UI_MARGIN + i * (UI_TAB_W + 8), UI_TAB_Y);
+        lv_obj_set_style_radius(s_tab[i], UI_TAB_H / 2, 0);
+        lv_obj_set_style_bg_color(s_tab[i], UI_ACCENT, 0);
+        lv_obj_set_style_bg_opa(s_tab[i], LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(s_tab[i], 0, 0);
+        lv_obj_set_style_shadow_width(s_tab[i], 0, 0);
+        lv_obj_set_style_pad_all(s_tab[i], 0, 0);
+        lv_obj_add_event_cb(s_tab[i], on_tab_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+
+        s_tab_label[i] = lv_label_create(s_tab[i]);
+        lv_obj_set_style_text_font(s_tab_label[i], &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_color(s_tab_label[i], UI_MUTED, 0);
+        lv_obj_set_style_text_letter_space(s_tab_label[i], 1, 0);
+        lv_label_set_text(s_tab_label[i], text[i]);
+        lv_obj_center(s_tab_label[i]);
+    }
+}
+
+static void build_footer(lv_obj_t *scr)
+{
+    s_footer = lv_label_create(scr);
+    lv_obj_set_style_text_font(s_footer, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(s_footer, UI_MUTED, 0);
+    lv_obj_set_style_text_letter_space(s_footer, 1, 0);
+    lv_obj_set_style_text_opa(s_footer, LV_OPA_60, 0);
+    lv_label_set_text(s_footer, "tap a card for detail");
+    lv_obj_align(s_footer, LV_ALIGN_TOP_RIGHT, -UI_MARGIN, UI_FOOTER_Y);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Refresh                                                                    */
+/* ------------------------------------------------------------------------- */
+static void update_header(const monitor_snapshot_t *s)
+{
+    /* Clock: SNTP only after the link is up, so show a placeholder before that. */
+    time_t now = time(NULL);
+    struct tm tm_local;
+    if (localtime_r(&now, &tm_local) != NULL && tm_local.tm_year > 120) {
+        char buf[16];
+        strftime(buf, sizeof(buf), "%H:%M:%S", &tm_local);
+        lv_label_set_text(s_clock, buf);
+    } else {
+        lv_label_set_text(s_clock, "--:--:--");
+    }
+
+    if (s->wifi_connected) {
+        lv_label_set_text(s_ip, s->ip[0] ? s->ip : "link up");
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%d dBm", (int)s->now[METRIC_RSSI]);
+        lv_label_set_text(s_dbm, buf);
+        lv_obj_set_style_bg_color(s_dot, UI_OK, 0);
+    } else {
+        lv_label_set_text(s_ip, "no link");
+        lv_label_set_text(s_dbm, "");
+        lv_obj_set_style_bg_color(s_dot, UI_ERR, 0);
+    }
+}
+
+static void update_cards(const monitor_snapshot_t *s)
+{
+    char buf[24];
+    for (int i = 0; i < METRIC_COUNT; i++) {
+        card_t *c = &s_cards[i];
+        if (c->value == NULL) {
+            continue;
+        }
+        const metric_id_t id = (metric_id_t)i;
+        if (!s->valid[id]) {
+            lv_label_set_text(c->value, "--");
+            lv_obj_set_style_text_color(c->value, UI_MUTED, 0);
+            continue;
+        }
+        format_value(id, s->now[id], buf, sizeof(buf));
+        lv_label_set_text(c->value, buf);
+
+        lv_color_t color = UI_TEXT;
+        if (id == METRIC_RSSI) {
+            color = (s->now[id] > -67.0f) ? UI_OK : (s->now[id] > -78.0f) ? UI_WARN : UI_ERR;
+        } else if (id == METRIC_SOC_TEMP) {
+            color = (s->now[id] < 65.0f) ? UI_TEXT : UI_WARN;
+        }
+        lv_obj_set_style_text_color(c->value, color, 0);
+    }
+}
+
+static void on_refresh_timer(lv_timer_t *t)
+{
+    (void)t;
+    monitor_metrics_lock();
+    const monitor_snapshot_t *s = monitor_metrics_snapshot();
+    update_header(s);
+    if (!s_devices_tab) {
+        update_cards(s);
+    }
+    monitor_metrics_unlock();
+
+    if (s_devices_tab) {
+        ui_devices_refresh();
+    } else {
+        ui_weather_refresh();
+    }
+
+    if (s_detail != NULL) {
+        update_detail();
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Build                                                                      */
+/* ------------------------------------------------------------------------- */
+static lv_obj_t *build_page(lv_obj_t *scr)
+{
+    lv_obj_t *page = lv_obj_create(scr);
+    lv_obj_remove_style_all(page);
+    lv_obj_set_size(page, UI_BODY_W, UI_BODY_H);
+    lv_obj_set_pos(page, UI_MARGIN, UI_BODY_Y);
+    lv_obj_set_style_bg_opa(page, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_pad_all(page, 0, 0);
+    lv_obj_set_scrollable(page, false);
+    return page;
+}
+
+static void build_screen(void)
+{
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_set_scrollable(scr, false);
+    lv_obj_set_style_bg_color(scr, UI_BG, 0);
+    lv_obj_set_style_bg_grad_color(scr, UI_BG_TOP, 0);
+    lv_obj_set_style_bg_grad_dir(scr, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+
+    build_header(scr);
+    build_tabs(scr);
+
+    s_page[TAB_DASHBOARD] = build_page(scr);
+    for (int i = 0; i < METRIC_COUNT; i++) {
+        const int col = i % 3;
+        const int row = i / 3;
+        if ((metric_id_t)i == METRIC_REMOTE) {
+            /* The unused remote card is where the weather lives. */
+            s_weather_card = ui_weather_create(s_page[TAB_DASHBOARD],
+                                               col * (UI_CARD_W + UI_GAP),
+                                               row * (UI_CARD_H + UI_GAP),
+                                               UI_CARD_W, UI_CARD_H);
+            continue;
+        }
+        create_card(s_page[TAB_DASHBOARD], (metric_id_t)i, col, row);
+    }
+
+    s_page[TAB_DEVICES] = ui_devices_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
+
+    build_footer(scr);
+    set_tab(TAB_DASHBOARD);
+}
+
+#if CONFIG_MONITOR_UI_SELFTEST
+static void selftest_click(lv_timer_t *t)
+{
+    lv_timer_delete(t);
+    ESP_LOGW(TAG, "selftest: synthetic click on the weather card");
+    if (s_weather_card != NULL) {
+        lv_obj_send_event(s_weather_card, LV_EVENT_CLICKED, NULL);
+    }
+}
+#endif
+
+esp_err_t ui_dashboard_create(void)
+{
+    if (esp_lv_adapter_lock(-1) != ESP_OK) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    build_screen();
+    /* LVGL repaints only invalidated areas; without this the untouched corners of
+       a fresh framebuffer keep uninitialised PSRAM (a coloured band). */
+    lv_obj_invalidate(lv_screen_active());
+    lv_timer_create(on_refresh_timer, 500, NULL);
+#if CONFIG_MONITOR_UI_SELFTEST
+    lv_timer_create(selftest_click, 4000, NULL);
+#endif
+
+    esp_lv_adapter_unlock();
+    ESP_LOGI(TAG, "dashboard built");
+    return ESP_OK;
+}

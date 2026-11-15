@@ -1,0 +1,240 @@
+# esp32-s3-monitor
+
+Instrument-panel firmware for the **Waveshare ESP32-S3-Touch-LCD-7** (800×480 RGB565
+panel, GT911 capacitive touch, CH422G I²C expander). Built with ESP-IDF 5.5 and
+LVGL 9.
+
+> **Module caveat.** Waveshare's BOM for this board says ESP32-S3-WROOM-1-N16R8
+> (16 MB quad flash, 8 MB PSRAM). The unit this firmware was developed against
+> reports **32 MB of octal flash and 16 MB of 1.8 V octal PSRAM** — see
+> [Hardware facts](#hardware-facts) for the boot log. `sdkconfig.defaults` follows
+> the measured hardware, not the BOM.
+
+![board](https://docs.waveshare.com/ESP32-S3-Touch-LCD-7)
+
+## What it does
+
+- Six live cards on a 800×480 dashboard: **SoC temperature**, **free internal
+  heap**, **free PSRAM**, **Wi-Fi RSSI**, **uptime** and **weather** for Herzliya
+  (big temperature, drawn condition icon, today's high/low, humidity and wind).
+- Header shows the UTC clock (SNTP), the link address and RSSI; the status dot
+  turns red when there is no link.
+- Tap any metric card for the last 60 samples as a line chart with min/avg/max;
+  tap the weather card for the next 24 hours of temperature.
+- Works offline: with no Wi-Fi credentials it runs as a local instrument panel.
+
+## Hardware facts
+
+### Module (measured, not from the BOM)
+
+```
+I (261) esp_psram: Found 16MB PSRAM device
+I (258) octal_psram: density      : 0x05 (128 Mbit)
+I (259) octal_psram: VCC          : 0x00 (1.8V)
+W (314) spi_flash: Octal flash chip is using but qio mode is selected, will automatically switch to Octal mode
+W (314) spi_flash: Detected size(32768k) larger than the size in the binary image header(16384k)
+```
+
+That is a 32 MB octal (OPI) flash part next to a 16 MB 1.8 V octal PSRAM part — an
+N32R16-class module, not the N16R8 in the vendor BOM. Consequences baked into
+`sdkconfig.defaults`:
+
+- `CONFIG_ESPTOOLPY_OCT_FLASH=y` + `FLASHMODE_OPI` + `FLASH_SAMPLE_MODE_DTR`, so
+  the bootloader stops second-guessing the chip.
+- `CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y`. The image is still built for a 4 MB
+  partition, so ~28 MB of the flash is currently unallocated; see [Status](#status).
+- `CONFIG_SPIRAM_MODE_OCT=y` stays correct for the 1.8 V PSRAM.
+
+esptool still writes the bootloader with `--flash_mode dout`; that is ESP-IDF's
+own behaviour for OPI parts (`esptool_py/Kconfig.projbuild`), not a misconfiguration.
+
+### Wiring
+
+| Subsystem | Wiring |
+|---|---|
+| I²C bus | SDA GPIO47, SCL GPIO48, **100 kHz** — shared by expander, touch and the header |
+| Expander | **16-bit IO extension at `0x24`**: `0x02` direction, `0x03` outputs (2 bytes each) |
+| Panel reset | expander **EXIO0** (`LCD_RST`, active low) |
+| Touch reset | expander **EXIO1** (`CTP_RST`) |
+| Backlight | expander **EXIO2** (`DISP`) |
+| Speaker amp | expander **EXIO3** (`PA_CTRL`) |
+| TF card CS | expander **EXIO4** (`SD_CS`, active low) |
+| Panel / VCOM power | expander **EXIO5** (`LCD_VDD_EN`) — high before panel init |
+| RGB panel | PCLK 16 MHz, HSYNC 46, VSYNC 3, DE 5, PCLK 7 |
+| Data bits | R3–R7 1,2,42,41,40 · G2–G7 39,0,45,**9,8**,21 · B3–B7 14,38,18,17,10 |
+| Touch IRQ | GPIO4 (polling; must not be driven as an output) |
+
+This is the **ESP32-S3-Touch-LCD-7C** map, verified on the board: a GT911 returns
+product id `"911"` at 0x5D and a 16-bit IO extension answers at 0x24 on GPIO47/48
+(its output register `0x03` reads back what is written, while `0x01` does not). The plain Touch-LCD-7 uses GPIO8/9 with a CH422G latch at 0x38, has no
+panel reset and no panel power switch — flashing that map here initialises the
+panel but produces garbage, because G5/G6 move between GPIO48/47 and GPIO9/8.
+
+The full pin table lives in `main/bsp/board_config.h`.
+
+## Build
+
+Toolchain comes from Espressif's Installation Manager (EIM), which installs
+ESP-IDF **outside** `$HOME/esp` at `~/.espressif/v5.5.6/esp-idf`:
+
+```sh
+brew tap espressif/eim
+brew install eim cmake ninja dfu-util
+eim install -t esp32s3 -i v5.5.6 -n true
+```
+
+EIM needs Python 3.10–3.13; the macOS system Python (3.9) is rejected. Point it
+at Homebrew's 3.12 for the install if `eim install` fails the sanity check:
+
+```sh
+export PATH="/opt/homebrew/opt/python@3.12/libexec/bin:$PATH"
+```
+
+Then:
+
+```sh
+make ports          # which serial port exists, with USB IDs
+make build          # or: . ~/.espressif/tools/activate_idf_v5.5.6.sh && idf.py build
+make flash          # auto-detects the port
+make monitor        # Ctrl+] to quit
+```
+
+The Makefile re-sources `~/.espressif/tools/activate_idf_v5.5.6.sh` itself, so
+it works from a shell with no environment set up.
+
+### Which USB port to use
+
+The board has two Type-C sockets:
+
+| Socket | Chip | Device node | Console role |
+|---|---|---|---|
+| **USB TO UART** | CH343 | `/dev/cu.wchusbserial*` | **primary** — logs, panic output, and the only socket that supports an interactive REPL |
+| **USB** | native S3 USB (GPIO19/20) | `/dev/cu.usbmodem*` | **secondary** — logs and panic output, output-only (no REPL) |
+
+`panic_print_char()` in ESP-IDF writes to every configured channel, so a crash
+appears on *both* sockets. That is deliberate: the native USB link depends on
+CH422G **EXIO5**, which defaults high (CAN mode), and a stray write to that latch
+bit drops the port mid-boot. The UART socket has no such dependency, which is why
+it is the primary. `ch422g.c` never touches bit 5, and the touch-reset sequence
+deliberately drives only EXIO1 for that reason.
+
+If the native port is missing entirely, hold **BOOT**, plug the cable in, then
+release — the ROM downloader comes up and the port appears.
+
+The UART socket needs the WCH CH343 driver on macOS; without it nothing appears
+under `/dev/cu.*` and `make ports` lists only the USB-JTAG port. Install it
+(`brew install --cask wch-ch34x-usb-serial-driver`) and replug. Until then, the
+USB-JTAG socket carries the console, which is why the secondary channel is kept.
+
+## Weather
+
+Open-Meteo, no API key. Defaults to Herzliya (32.1663 N, 34.8433 E, Asia/Jerusalem),
+polled every 15 minutes; a failed poll retries after 15 s instead of waiting for
+the next period, because the first attempt usually runs before Wi-Fi has an
+address.
+
+The card draws its own icon from LVGL primitives (sun, cloud, rain, snow, bolt) and
+colours it from the WMO code, so there are no image assets to flash.
+
+| Setting | Default |
+|---|---|
+| `MONITOR_WEATHER_LAT` / `_LON` | `32.1663` / `34.8433` |
+| `MONITOR_WEATHER_LABEL` | `HERZLIYA` |
+| `MONITOR_WEATHER_TZ` | `Asia/Jerusalem` |
+| `MONITOR_WEATHER_PERIOD_S` | `900` |
+
+The feed is fetched over plain HTTP: the HTTPS handshake fails against this build's
+certificate bundle, and the payload is public with no credentials.
+
+## Configure
+
+```sh
+make menuconfig     # Monitor dashboard ->
+```
+
+- `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — empty means offline.
+- `MONITOR_REMOTE_URL` — any URL returning a JSON object, for example
+  `http://192.168.1.10:9100/metrics.json`.
+- `MONITOR_REMOTE_KEY` — the numeric field to show (searched at the top level
+  and one level deep, so `{"host":{"cpu":12.3}}` works with key `cpu`).
+- `MONITOR_REMOTE_PERIOD_S` — poll interval, default 5 s.
+
+## Layout
+
+```
+main/
+├── main.c                 app_main: NVS, metrics, display, UI, backlight, Wi-Fi
+├── metrics.[ch]           sampler task + mutex-guarded snapshot and history
+├── bsp/
+│   ├── board_config.h     every pin and timing, single source of truth
+│   ├── ch422g.[ch]        expander driver with a shadow latch
+│   └── bsp_display.[ch]   RGB panel, GT911, LVGL adapter, backlight
+├── net/
+│   ├── monitor_wifi.[ch]  station mode + reconnect + SNTP
+│   └── monitor_remote.[ch] optional HTTP JSON poller
+└── ui/
+    └── ui_dashboard.[ch]  cards, header, detail chart
+```
+
+Rendering goes through `espressif/esp_lvgl_adapter` in triple-partial tearing
+mode with three 768 KB frame buffers in PSRAM. The network tasks never touch
+LVGL: they publish into `metrics.c` under a mutex and the UI copies the
+snapshot inside its own timer callback.
+
+## Gotchas worth knowing
+
+- **CH422G is write-only.** There is no readback of the output latch, so the
+  driver keeps a shadow copy; writing a raw value clobbers the backlight.
+- **The GT911 reset is not a plain GPIO.** It needs EXIO1 plus a GPIO4 pulse in
+  a specific order; `bsp_display.c` reproduces the vendor sequence.
+- **No LCD reset pin and no DISP GPIO.** Both are on the expander, which is why
+  the expander must come up before the panel.
+- **The flash is octal, not quad.** Keep `CONFIG_ESPTOOLPY_OCT_FLASH=y` with
+  OPI + DTR sample mode and 80 MHz; the panel and PSRAM both want bandwidth, so
+  also keep `CONFIG_SPIRAM_XIP_FROM_PSRAM`. Dropping OCT_FLASH brings back the
+  "qio mode is selected, will automatically switch" warning and a mode switch at
+  every boot.
+- **32 MB flash, 4 MB partition.** `CONFIG_ESPTOOLPY_FLASHSIZE_32MB` matches the
+  chip; `partitions.csv` still allocates only the first 4 MB, so ~28 MB is unused
+  until the OTA layout is decided.
+
+## Status
+
+**Working on hardware** (ESP32-S3-Touch-LCD-7C, verified on 2026-11-15):
+
+```
+I ch422g: expander at 0x24 ready on SDA47/SCL48, outputs 0xFFF7
+I bsp_display: RGB panel up: 800x480, 2 frame buffer(s) in PSRAM
+I bsp_display: cleared 2 framebuffer(s) to 0x0882
+I gt911: controller at 0x5D, product id "911"
+I bsp_display: touch ready (INT=0, addr 0x5D)
+I wifi: got ip 192.168.68.123
+I wifi: time synchronised: 2026-11-15 10:56:52 (TZ=UTC0)
+```
+
+- Panel light, dashboard rendered, six cards updating.
+- Touch taps produce points and open the per-metric detail chart.
+- Wi-Fi joins the configured AP; SNTP sets the header clock.
+- Verified headlessly by dumping a framebuffer thumbnail over the console
+  (`CONFIG_MONITOR_FB_DUMP`): see `docs/baseline/base.v2.weather.png`, the reference
+  frame, and `skills/esp32-s3-touch-lcd-7c/scripts/decode_thumb.py` to decode a
+  fresh one. Compare hashes with `docs/baseline/base.v2.weather.sha256`; `base.v1.png`
+  is the pre-weather frame and `docs/baseline/README.md` explains both.
+
+Known limits:
+
+- Wi-Fi credentials live in `sdkconfig` (gitignored) — set them with
+  `make menuconfig` under *Monitor dashboard*. They are never written to
+  `sdkconfig.defaults`.
+- The framebuffer dump holds the console for ~30 s and adds enough memory
+  pressure that `TRIPLE_PARTIAL` tear mode can fail to initialise; it is off by
+  default and only for bring-up.
+- `REMOTE` stays `--` until `CONFIG_MONITOR_REMOTE_URL` points at a JSON endpoint.
+- Time is UTC unless `CONFIG_MONITOR_TZ` is set to a POSIX zone such as `KST-9`.
+- Internal RAM is tight: **27 KiB free** with Wi-Fi and weather running (PSRAM
+  holds 13.4 MB free). Enough for this firmware; adding TLS, OTA or another
+  network task needs the memory budget revisited first.
+
+The bring-up recipe, the expander register map, and the panel-off triage list are
+in `skills/esp32-s3-touch-lcd-7c/SKILL.md` (also installed at
+`~/.agents/skills/esp32-s3-touch-lcd-7c`).

@@ -1,0 +1,169 @@
+menu "Monitor dashboard"
+
+config MONITOR_WIFI_SSID
+    string "Wi-Fi SSID (empty = run offline)"
+    default ""
+
+config MONITOR_WIFI_PASSWORD
+    string "Wi-Fi password"
+    default ""
+
+config MONITOR_WEATHER_LAT
+    string "Weather latitude"
+    default "32.1663"
+
+config MONITOR_WEATHER_LON
+    string "Weather longitude"
+    default "34.8433"
+
+config MONITOR_WEATHER_LABEL
+    string "Weather card label"
+    default "HERZLIYA"
+
+config MONITOR_WEATHER_TZ
+    string "Weather timezone (IANA name)"
+    default "Asia/Jerusalem"
+
+config MONITOR_WEATHER_PERIOD_S
+    int "Weather poll period (seconds)"
+    range 300 3600
+    default 900
+
+config MONITOR_TZ
+    string "POSIX timezone for the clock"
+    default "UTC0"
+    help
+        Standard POSIX TZ string, e.g. "KST-9" for Korea, "CET-1CEST,M3.5.0,M10.5.0/3"
+        for central Europe, "UTC0" for UTC. The header clock uses this zone.
+
+config MONITOR_REMOTE_URL
+    string "Optional JSON endpoint polled for the REMOTE card"
+    default ""
+    help
+        Any HTTP URL returning a JSON object with a numeric field, for example
+        http://192.168.1.10:9100/metrics.json . Leave empty to show local
+        metrics only.
+
+config MONITOR_REMOTE_KEY
+    string "JSON key to display on the REMOTE card"
+    default "value"
+
+config MONITOR_REMOTE_PERIOD_S
+    int "Remote poll period (seconds)"
+    range 2 300
+    default 5
+
+config MONITOR_HA_URL
+    string "Home Assistant base URL (empty = devices tab stays empty)"
+    default ""
+    help
+        Base URL of the Home Assistant instance, for example
+        http://homeassistant.local:8123 . The devices tab polls
+        <url>/api/states and lists only what is active right now.
+
+config MONITOR_HA_TOKEN
+    string "Home Assistant long-lived access token"
+    default ""
+    help
+        Profile -> Security -> Long-lived access tokens. Keep it out of shared
+        sdkconfig files: this is a bearer token for the whole instance.
+
+config MONITOR_HA_PERIOD_S
+    int "Home Assistant poll period (seconds)"
+    range 5 3600
+    default 30
+
+config MONITOR_HTTP_ENABLE
+    bool "Serve the dashboard page, /api/metrics and /update over HTTP"
+    default y
+    help
+        Starts a small HTTP server once the link is up. The page shows the live
+        values and accepts a firmware .bin for an over-the-air update; no
+        authentication, so keep the board on a trusted network.
+
+config MONITOR_HTTP_PORT
+    int "HTTP port"
+    depends on MONITOR_HTTP_ENABLE
+    range 1 65535
+    default 80
+
+choice MONITOR_EXPANDER_TYPE
+    prompt "IO expander on the board"
+    default MONITOR_EXPANDER_IOEXT16
+    config MONITOR_EXPANDER_IOEXT16
+        bool "Waveshare 16-bit IO extension (mode 0x02, output 0x03)"
+        help
+            The expander on the ESP32-S3-Touch-LCD-7C: 16 outputs at I2C 0x24,
+            register 0x02 = direction mask (1 = output), 0x03 = pin states,
+            0x04 = inputs, 0x05 = PWM, 0x06 = ADC, 0x07 = RTC interrupt.
+    config MONITOR_EXPANDER_CH422G
+        bool "CH422G (write-only latch at 0x38, Touch-LCD-7)"
+    endchoice
+
+config MONITOR_EXPANDER_ADDR
+    hex "Expander I2C address"
+    depends on MONITOR_EXPANDER_IOEXT16
+    range 0x20 0x27
+    default 0x24
+
+config MONITOR_EXPANDER_BACKLIGHT_BIT
+    int "Expander output bit driving the backlight"
+    range 0 7
+    default 2
+    help
+        IO2 on the 7C (DISP). The boot-time output cycle (MONITOR_I2C_SWEEP)
+        shows which bit lights the panel.
+
+config MONITOR_EXPANDER_TOUCH_RST_BIT
+    int "Expander output bit driving the touch reset"
+    range 0 7
+    default 1
+
+config MONITOR_UI_SELFTEST
+    bool "Send a synthetic click to the first card 4 s after boot"
+    default n
+    help
+        Diagnostic. Exercises the card -> detail-view path without a finger, so
+        the UI wiring can be checked on a headless bring-up.
+
+config MONITOR_FB_DUMP
+    bool "Dump a framebuffer thumbnail over the console at boot"
+    default n
+    help
+        Diagnostic. Prints the rendered image as base64 lines between THUMB-BEGIN
+        and THUMB-END, so the graphics pipeline can be inspected without a working
+        backlight.
+
+config MONITOR_I2C_SDA
+    int "I2C SDA GPIO"
+    range 0 48
+    default 47
+    help
+        The 7" boards documented as Touch-LCD-7 use GPIO8 (SDA) / GPIO9 (SCL).
+        Some revisions route the expander and touch controller elsewhere; the
+        boot-time sweep (MONITOR_I2C_SWEEP) reports which pair answers.
+
+config MONITOR_I2C_SCL
+    int "I2C SCL GPIO"
+    range 0 48
+    default 48
+
+config MONITOR_I2C_SWEEP
+    bool "Sweep GPIO pairs for the I2C bus when the expander is missing"
+    default n
+    help
+        Diagnostic only. When the CH422G does not answer on the configured pins,
+        bit-bang every candidate pin pair and print the ones that ACK the
+        expander, touch controller or an IO expander. Costs ~0.3 s at boot and
+        leaves the bus released afterwards.
+
+config MONITOR_BOOT_CRASH
+    bool "Panic at boot before the OTA image is confirmed"
+    default n
+    help
+        Diagnostic only, for the rollback path: build with this on, push the
+        image over OTA, and the bootloader must revert to the previous slot
+        because the new image never reaches esp_ota_mark_app_valid_...().
+        Never leave it enabled in an image that is meant to run.
+
+endmenu

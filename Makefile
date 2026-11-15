@@ -1,0 +1,51 @@
+# ---------------------------------------------------------------------------
+# esp32-s3-monitor
+# ---------------------------------------------------------------------------
+# Every recipe re-sources the ESP-IDF environment so the Makefile works from a
+# plain shell. Override ACTIVATE if EIM installed a different version.
+# ---------------------------------------------------------------------------
+SHELL    := /bin/bash
+ACTIVATE ?= $(HOME)/.espressif/tools/activate_idf_v5.5.6.sh
+PORT     ?=
+IDF      = source $(ACTIVATE) >/dev/null 2>&1 && idf.py -B build $(if $(PORT),-p $(PORT),)
+
+.PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports
+
+help:
+	@echo "make build          configure and compile"
+	@echo "make flash          flash over USB; auto-detects the port"
+	@echo "make flash PORT=... pin a specific port, e.g. /dev/cu.wchusbserial1420"
+	@echo "make monitor        serial console, Ctrl+] to quit"
+	@echo "make flash-monitor  flash then open the console"
+	@echo "make ports          list serial ports with their USB IDs"
+	@echo "make menuconfig     configure Wi-Fi and the optional remote endpoint"
+	@echo "make size           component size report"
+	@echo "make erase          erase the whole flash"
+	@echo "make clean          remove build artefacts (keeps sdkconfig)"
+
+build:
+	@$(IDF) build
+
+flash:
+	@$(IDF) flash
+
+monitor:
+	@$(IDF) monitor
+
+flash-monitor:
+	@$(IDF) flash monitor
+
+menuconfig:
+	@$(IDF) menuconfig
+
+size:
+	@$(IDF) size
+
+ports:
+	@source $(ACTIVATE) >/dev/null 2>&1 && python -m serial.tools.list_ports -v || true
+
+clean:
+	@$(IDF) fullclean
+
+erase:
+	@$(IDF) erase-flash

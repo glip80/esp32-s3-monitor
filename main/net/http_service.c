@@ -1,0 +1,414 @@
+#include "http_service.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_app_desc.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "metrics.h"
+
+static const char *TAG = "http";
+
+static httpd_handle_t s_server;
+
+/* ------------------------------------------------------------------------- */
+/* Helpers                                                                    */
+/* ------------------------------------------------------------------------- */
+
+/* Append with vsnprintf and keep the offset in range even when the buffer fills,
+   so a long chain of appends can never write past the end. */
+static size_t put(char *buf, size_t cap, size_t off, const char *fmt, ...)
+{
+    if (off >= cap) {
+        return cap;
+    }
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = vsnprintf(buf + off, cap - off, fmt, ap);
+    va_end(ap);
+    if (n < 0) {
+        return off;
+    }
+    const size_t next = off + (size_t)n;
+    return (next < cap) ? next : cap - 1;
+}
+
+static size_t put_metric(char *buf, size_t cap, size_t off, const char *key,
+                         const monitor_snapshot_t *s, metric_id_t id, int decimals)
+{
+    if (!s->valid[id]) {
+        return put(buf, cap, off, ",\"%s\":null", key);
+    }
+    return put(buf, cap, off, ",\"%s\":%.*f", key, decimals, (double)s->now[id]);
+}
+
+static void reboot_task(void *arg)
+{
+    (void)arg;
+    /* Give the HTTP response time to leave the socket before the reset. */
+    vTaskDelay(pdMS_TO_TICKS(1500));
+    ESP_LOGW(TAG, "rebooting into the updated image");
+    esp_restart();
+}
+
+/* ------------------------------------------------------------------------- */
+/* GET /api/metrics                                                           */
+/* ------------------------------------------------------------------------- */
+static esp_err_t api_metrics_get(httpd_req_t *req)
+{
+    static char json[768];
+    monitor_metrics_lock();
+    const monitor_snapshot_t *s = monitor_metrics_snapshot();
+
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    const esp_partition_t *next = esp_ota_get_next_update_partition(NULL);
+    const char *version = esp_app_get_description()->version;
+    const char *running_label = running != NULL ? running->label : "?";
+    const char *next_label = next != NULL ? next->label : "?";
+    const uint32_t slot_kb = next != NULL ? (uint32_t)(next->size / 1024) : 0;
+    const char *ip = s->ip[0] != '\0' ? s->ip : "";
+    const bool linked = s->wifi_connected;
+    const uint32_t uptime = s->uptime_s;
+    const bool remote_valid = s->valid[METRIC_REMOTE];
+    char remote_host[MONITOR_HOST_MAX];
+    memcpy(remote_host, s->remote_host, sizeof(remote_host));
+    remote_host[sizeof(remote_host) - 1] = '\0';
+
+    size_t off = 0;
+    off = put(json, sizeof(json), off, "{\"version\":\"%s\"", version);
+    off = put(json, sizeof(json), off, ",\"partition\":\"%s\"", running_label);
+    off = put(json, sizeof(json), off, ",\"next_partition\":\"%s\"", next_label);
+    off = put(json, sizeof(json), off, ",\"slot_kb\":%u", (unsigned)slot_kb);
+    off = put(json, sizeof(json), off, ",\"ip\":\"%s\"", ip);
+    off = put(json, sizeof(json), off, ",\"wifi\":%s", linked ? "true" : "false");
+    off = put(json, sizeof(json), off, ",\"uptime_s\":%u", (unsigned)uptime);
+    off = put_metric(json, sizeof(json), off, "temperature_c", s, METRIC_SOC_TEMP, 1);
+    off = put_metric(json, sizeof(json), off, "heap_free_kb", s, METRIC_HEAP, 0);
+    off = put_metric(json, sizeof(json), off, "psram_free_kb", s, METRIC_PSRAM, 0);
+    off = put_metric(json, sizeof(json), off, "rssi_dbm", s, METRIC_RSSI, 0);
+    off = put_metric(json, sizeof(json), off, "remote", s, METRIC_REMOTE, 4);
+    off = put(json, sizeof(json), off, ",\"remote_host\":\"%s\"", remote_host);
+    off = put(json, sizeof(json), off, ",\"remote_valid\":%s", remote_valid ? "true" : "false");
+    off = put(json, sizeof(json), off, "}");
+
+    monitor_metrics_unlock();
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, json, (ssize_t)off);
+}
+
+/* ------------------------------------------------------------------------- */
+/* GET /                                                                      */
+/* ------------------------------------------------------------------------- */
+static const char PAGE_HEAD[] =
+    "<!doctype html><html lang=en><meta charset=utf-8>"
+    "<meta name=viewport content=\"width=device-width,initial-scale=1\">"
+    "<title>ESP32-S3 monitor</title><style>"
+    ":root{color-scheme:dark}"
+    "body{margin:0;background:#0e1116;color:#e6edf3;"
+    "font:16px/1.5 ui-sans-serif,-apple-system,Segoe UI,Roboto,sans-serif}"
+    "main{max-width:760px;margin:0 auto;padding:28px 20px 48px}"
+    "header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;"
+    "border-bottom:1px solid #1f2630;padding-bottom:14px;margin-bottom:20px}"
+    "h1{font-size:20px;letter-spacing:.08em;margin:0}"
+    ".muted{color:#7d8a99;font-size:13px}"
+    "h2{font-size:13px;letter-spacing:.12em;color:#7d8a99;"
+    "text-transform:uppercase;margin:28px 0 12px}"
+    ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}"
+    ".card{background:#171c24;border:1px solid #1f2630;border-radius:14px;padding:14px 16px}"
+    ".card .k{color:#7d8a99;font-size:12px;letter-spacing:.1em}"
+    ".card .v{font-size:30px;font-variant-numeric:tabular-nums;margin-top:6px}"
+    ".card .u{color:#7d8a99;font-size:13px;margin-left:4px}"
+    ".dot{display:inline-block;width:9px;height:9px;border-radius:50%;"
+    "background:#f85149;margin-right:7px;vertical-align:middle}"
+    ".dot.ok{background:#3fb950}"
+    "#file{display:block;margin:10px 0 14px;color:#e6edf3}"
+    "button{background:#4c9aff;color:#07121f;border:0;border-radius:10px;"
+    "padding:11px 20px;font-size:15px;font-weight:600;cursor:pointer}"
+    "button:disabled{background:#1f2630;color:#7d8a99;cursor:default}"
+    ".bar{height:6px;background:#1f2630;border-radius:3px;overflow:hidden;margin:16px 0 10px}"
+    ".bar i{display:block;height:100%;width:0;background:#4c9aff;transition:width .2s}"
+    ".msg{font-size:14px;color:#7d8a99;min-height:1.5em}"
+    ".msg.bad{color:#f85149}"
+    "</style><main><header><h1>ESP32-S3 MONITOR</h1><span class=muted>";
+
+static const char PAGE_BODY[] =
+    "</span></header>"
+    "<div class=muted><span id=dot class=dot></span><span id=link>connecting</span></div>"
+    "<div class=grid style=\"margin-top:16px\">"
+    "<div class=card><div class=k>SOC</div><div class=v><span id=temp>--</span>"
+    "<span class=u>&deg;C</span></div></div>"
+    "<div class=card><div class=k>HEAP</div><div class=v><span id=heap>--</span>"
+    "<span class=u>KiB</span></div></div>"
+    "<div class=card><div class=k>PSRAM</div><div class=v><span id=psram>--</span>"
+    "<span class=u>KiB</span></div></div>"
+    "<div class=card><div class=k>WIFI</div><div class=v><span id=rssi>--</span>"
+    "<span class=u>dBm</span></div></div>"
+    "<div class=card><div class=k>UPTIME</div><div class=v id=uptime>--</div></div>"
+    "<div class=card><div class=k>REMOTE</div><div class=v id=remote>--</div></div>"
+    "</div>"
+    "<h2>Firmware update</h2>"
+    "<div class=card><div class=muted>Upload an application <code>.bin</code> "
+    "(build/<span id=binname>esp32_s3_monitor.bin</span>). It is written to "
+    "<span id=nextslot>the inactive slot</span> and the board reboots into it. "
+    "An image that fails to start is rolled back automatically.</div>"
+    "<input id=file type=file accept=.bin>"
+    "<div class=bar><i id=bar></i></div>"
+    "<button id=up>Flash and reboot</button><div class=msg id=msg></div></div>"
+    "</main><script>"
+    "const $=id=>document.getElementById(id);"
+    "const num=(v,d)=>v==null?'--':Number(v).toFixed(d);"
+    "const hms=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60);"
+    "return h?h+'h '+m+'m':m+'m '+(s%60)+'s'};"
+    "async function tick(){try{"
+    "const r=await fetch('/api/metrics',{cache:'no-store'});"
+    "if(!r.ok)throw 0;const j=await r.json();"
+    "$('temp').textContent=num(j.temperature_c,1);"
+    "$('heap').textContent=num(j.heap_free_kb,0);"
+    "$('psram').textContent=num(j.psram_free_kb,0);"
+    "$('rssi').textContent=num(j.rssi_dbm,0);"
+    "$('uptime').textContent=hms(j.uptime_s);"
+    "$('remote').textContent=num(j.remote,3);"
+    "$('link').textContent=(j.ip||'no link')+' \\u00b7 '+j.version+' \\u00b7 '+j.partition;"
+    "$('nextslot').textContent=j.next_partition+' ('+j.slot_kb+' KiB)';"
+    "$('dot').className='dot'+(j.wifi?' ok':'');"
+    "}catch(e){$('link').textContent='offline';$('dot').className='dot'}}"
+    "setInterval(tick,2000);tick();"
+    "const msg=(t,bad)=>{$('msg').textContent=t;$('msg').className='msg'+(bad?' bad':'')};"
+    "$('up').onclick=()=>{"
+    "const f=$('file').files[0];if(!f){msg('choose a firmware .bin first',1);return;}"
+    "const x=new XMLHttpRequest();x.open('POST','/update');"
+    "x.setRequestHeader('Content-Type','application/octet-stream');"
+    "$('up').disabled=true;$('bar').style.width='0';"
+    "x.upload.onprogress=e=>{if(e.lengthComputable){"
+    "$('bar').style.width=(e.loaded/e.total*100).toFixed(0)+'%';"
+    "msg('sending '+(e.loaded/1048576).toFixed(2)+' of '+(e.total/1048576).toFixed(2)+' MiB')}};"
+    "x.onload=()=>{"
+    "if(x.status===200){$('bar').style.width='100%';"
+    "msg('flashed, rebooting. The page reconnects on its own.');"
+    "setTimeout(()=>location.reload(),12000);}"
+    "else{msg('update failed ('+x.status+'): '+x.responseText,1);$('up').disabled=false}};"
+    "x.onerror=()=>{$('up').disabled=false;"
+    "msg('connection lost - the board may already be rebooting',1)};"
+    "x.send(f)};"
+    "</script>";
+
+static esp_err_t index_get(httpd_req_t *req)
+{
+    char head[320];
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    const char *version = esp_app_get_description()->version;
+    snprintf(head, sizeof(head), "v%s &middot; %s &middot; ESP-IDF %s",
+             version, running != NULL ? running->label : "?", IDF_VER);
+
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t err = httpd_resp_sendstr_chunk(req, PAGE_HEAD);
+    if (err == ESP_OK) {
+        err = httpd_resp_sendstr_chunk(req, head);
+    }
+    if (err == ESP_OK) {
+        err = httpd_resp_sendstr_chunk(req, PAGE_BODY);
+    }
+    if (err == ESP_OK) {
+        err = httpd_resp_sendstr_chunk(req, NULL);
+    }
+    return err;
+}
+
+/* ------------------------------------------------------------------------- */
+/* POST /update                                                               */
+/* ------------------------------------------------------------------------- */
+static esp_err_t ota_post(httpd_req_t *req)
+{
+    const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
+    if (target == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no OTA slot");
+        return ESP_FAIL;
+    }
+
+    if (req->content_len <= 0) {
+        httpd_resp_set_status(req, "411 Length Required");
+        httpd_resp_sendstr(req, "send the image with a Content-Length header");
+        return ESP_FAIL;
+    }
+    if ((size_t)req->content_len > target->size) {
+        httpd_resp_set_status(req, "413 Payload Too Large");
+        httpd_resp_sendstr(req, "image is larger than the OTA slot");
+        return ESP_FAIL;
+    }
+
+    ESP_LOGI(TAG, "update: %d bytes -> %s (0x%lx)", req->content_len,
+             target->label, (unsigned long)target->address);
+
+    char buf[1024];
+    int remaining = req->content_len;
+    int timeouts = 0;
+
+    /* Read the first chunk before esp_ota_begin() so an obviously wrong file
+       (a web page, a disk image) is rejected without erasing the slot. */
+    int got = 0;
+    while (got <= 0 && timeouts < 5) {
+        got = httpd_req_recv(req, buf, (remaining < (int)sizeof(buf)) ? remaining : (int)sizeof(buf));
+        if (got == HTTPD_SOCK_ERR_TIMEOUT) {
+            timeouts++;
+            continue;
+        }
+        if (got <= 0) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty body");
+            return ESP_FAIL;
+        }
+    }
+    if (buf[0] != 0xE9) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                            "not an ESP32 application image (magic byte missing)");
+        return ESP_FAIL;
+    }
+
+    esp_ota_handle_t ota = 0;
+    esp_err_t err = esp_ota_begin(target, (size_t)req->content_len, &ota);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "ota_begin failed: %s", esp_err_to_name(err));
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "ota_begin failed");
+        return ESP_FAIL;
+    }
+
+    /* The chunk read for the magic check is part of the image: write it before
+       receiving anything else, or the stream loses its head bytes. */
+    err = esp_ota_write(ota, buf, (size_t)got);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "ota_write failed on the header: %s", esp_err_to_name(err));
+        esp_ota_abort(ota);
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "flash write failed");
+        return ESP_FAIL;
+    }
+    remaining -= got;
+
+    while (remaining > 0) {
+        const int n = httpd_req_recv(req, buf, (remaining < (int)sizeof(buf)) ? remaining : (int)sizeof(buf));
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++timeouts > 5) {
+                ESP_LOGE(TAG, "update timed out");
+                esp_ota_abort(ota);
+                httpd_resp_set_status(req, "408 Request Timeout");
+                httpd_resp_sendstr(req, "upload stalled");
+                return ESP_FAIL;
+            }
+            continue;
+        }
+        if (n <= 0) {
+            ESP_LOGE(TAG, "update aborted after %d bytes", req->content_len - remaining);
+            esp_ota_abort(ota);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "upload interrupted");
+            return ESP_FAIL;
+        }
+        timeouts = 0;
+        err = esp_ota_write(ota, buf, (size_t)n);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "ota_write failed: %s", esp_err_to_name(err));
+            esp_ota_abort(ota);
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "flash write failed");
+            return ESP_FAIL;
+        }
+        remaining -= n;
+    }
+
+    err = esp_ota_end(ota);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "ota_end rejected the image: %s", esp_err_to_name(err));
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "image validation failed");
+        return ESP_FAIL;
+    }
+
+    err = esp_ota_set_boot_partition(target);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "set_boot_partition failed: %s", esp_err_to_name(err));
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "could not select the new slot");
+        return ESP_FAIL;
+    }
+
+    esp_app_desc_t desc;
+    memset(&desc, 0, sizeof(desc));
+    if (esp_ota_get_partition_description(target, &desc) != ESP_OK) {
+        snprintf(desc.version, sizeof(desc.version), "?");
+    }
+
+    char reply[160];
+    snprintf(reply, sizeof(reply),
+             "{\"ok\":true,\"slot\":\"%s\",\"version\":\"%s\",\"reboot\":true}",
+             target->label, desc.version);
+    ESP_LOGI(TAG, "image written to %s (version %s), rebooting", target->label, desc.version);
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, reply);
+
+    if (xTaskCreate(reboot_task, "ota_reboot", 3072, NULL, 5, NULL) != pdPASS) {
+        /* The image is already selected; a manual reset finishes the job. */
+        ESP_LOGW(TAG, "no task for the reboot; reset the board to finish");
+    }
+    return ESP_OK;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Start                                                                      */
+/* ------------------------------------------------------------------------- */
+esp_err_t http_service_start(void)
+{
+    if (s_server != NULL) {
+        return ESP_OK;
+    }
+
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.server_port = CONFIG_MONITOR_HTTP_PORT;
+    cfg.max_open_sockets = 4;
+    cfg.lru_purge_enable = true;
+    cfg.recv_wait_timeout = 20;
+    cfg.send_wait_timeout = 20;
+    cfg.stack_size = 8192;
+    cfg.uri_match_fn = httpd_uri_match_wildcard;
+
+    esp_err_t err = httpd_start(&s_server, &cfg);
+    if (err != ESP_OK) {
+        s_server = NULL;
+        ESP_LOGE(TAG, "httpd_start failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    static const httpd_uri_t index_uri = {
+        .uri = "/",
+        .method = HTTP_GET,
+        .handler = index_get,
+        .user_ctx = NULL,
+    };
+    static const httpd_uri_t api_uri = {
+        .uri = "/api/metrics",
+        .method = HTTP_GET,
+        .handler = api_metrics_get,
+        .user_ctx = NULL,
+    };
+    static const httpd_uri_t ota_uri = {
+        .uri = "/update",
+        .method = HTTP_POST,
+        .handler = ota_post,
+        .user_ctx = NULL,
+    };
+    httpd_register_uri_handler(s_server, &index_uri);
+    httpd_register_uri_handler(s_server, &api_uri);
+    httpd_register_uri_handler(s_server, &ota_uri);
+
+    ESP_LOGI(TAG, "serving http://<board-ip>:%d/ (dashboard, /api/metrics, /update)",
+             CONFIG_MONITOR_HTTP_PORT);
+    return ESP_OK;
+}
+
+bool http_service_running(void)
+{
+    return s_server != NULL;
+}
