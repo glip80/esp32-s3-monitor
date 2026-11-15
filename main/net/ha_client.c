@@ -22,6 +22,8 @@ static const char *TAG = "ha";
 #define HA_MAX_BODY      (192 * 1024)
 #define HA_RETRY_MS      10000
 #define HA_FIRST_DELAY_MS 6000
+#define HA_QUEUE_LEN     4
+#define HA_SERVICE_LEN   24
 
 typedef struct {
     char *body;
@@ -29,8 +31,14 @@ typedef struct {
 } response_t;
 
 typedef struct {
+    char entity_id[HA_ID_LEN];
+    char service[HA_SERVICE_LEN];
+} ha_action_t;
+
+typedef struct {
     response_t resp;
-    char url[224];
+    char base[192]; /*!< MONITOR_HA_URL without the trailing slash    */
+    char url[224];  /*!< base + /api/states                          */
     char auth[224];
     ha_device_t *scratch; /*!< parse target, swapped in under the lock */
 } task_ctx_t;
@@ -41,6 +49,14 @@ static int s_count;
 static int64_t s_last_ok_us;
 static bool s_started;
 static SemaphoreHandle_t s_lock;
+static TaskHandle_t s_task;
+
+/* Taps wait here for the poll task: four slots is more than a finger can
+   produce before the next state read, and a fixed array keeps the UI task from
+   allocating on every touch. */
+static ha_action_t s_queue[HA_QUEUE_LEN];
+static int s_queue_head;
+static int s_queue_len;
 
 /* ------------------------------------------------------------------------- */
 /* Filtering                                                                  */
@@ -128,6 +144,28 @@ static void copy_str(char *dst, size_t len, const char *src)
     snprintf(dst, len, "%s", src != NULL ? src : "");
 }
 
+/*
+ * Housekeeping entities carry the same states as devices: a Tuya child lock is
+ * a switch that is usually on, a display update is a binary sensor that reads
+ * on, the curtain module exposes its backlight. /api/states does not send
+ * entity_category, so the entity id suffix is the reliable signal that the
+ * thing is a setting rather than a device.
+ */
+static bool is_housekeeping(const char *entity_id)
+{
+    static const char *const suffix[] = {
+        "_child_lock", "_backlight", "_update", "_pre_release", "_do_not_disturb",
+    };
+    const size_t len = strlen(entity_id);
+    for (size_t i = 0; i < sizeof(suffix) / sizeof(suffix[0]); i++) {
+        const size_t n = strlen(suffix[i]);
+        if (len > n && strcmp(entity_id + len - n, suffix[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Parsing                                                                    */
 /* ------------------------------------------------------------------------- */
@@ -155,11 +193,15 @@ static int parse_states(const char *json, size_t len, ha_device_t *out, int max)
         }
         seen++;
 
-        const char *dot = strchr(id->valuestring, '.');
-        if (dot == NULL || (size_t)(dot - id->valuestring) >= 24) {
+        if (is_housekeeping(id->valuestring)) {
             continue;
         }
-        char domain[24];
+
+        const char *dot = strchr(id->valuestring, '.');
+        if (dot == NULL || (size_t)(dot - id->valuestring) >= HA_DOMAIN_LEN) {
+            continue;
+        }
+        char domain[HA_DOMAIN_LEN];
         const size_t domain_len = (size_t)(dot - id->valuestring);
         memcpy(domain, id->valuestring, domain_len);
         domain[domain_len] = '\0';
@@ -176,6 +218,7 @@ static int parse_states(const char *json, size_t len, ha_device_t *out, int max)
         ha_device_t *d = &out[n++];
         copy_str(d->entity_id, sizeof(d->entity_id), id->valuestring);
         copy_str(d->state, sizeof(d->state), value->valuestring);
+        copy_str(d->domain, sizeof(d->domain), domain);
         d->kind = kind;
 
         const cJSON *attrs = cJSON_GetObjectItemCaseSensitive(state, "attributes");
@@ -186,6 +229,13 @@ static int parse_states(const char *json, size_t len, ha_device_t *out, int max)
             copy_str(d->name, sizeof(d->name), friendly->valuestring);
         } else {
             copy_str(d->name, sizeof(d->name), id->valuestring);
+        }
+
+        const cJSON *klass = attrs != NULL
+                                 ? cJSON_GetObjectItemCaseSensitive(attrs, "device_class")
+                                 : NULL;
+        if (cJSON_IsString(klass)) {
+            copy_str(d->device_class, sizeof(d->device_class), klass->valuestring);
         }
     }
 
@@ -224,52 +274,129 @@ static esp_err_t on_http_event(esp_http_client_event_t *evt)
     return ESP_OK;
 }
 
+static bool poll_once(task_ctx_t *ctx)
+{
+    ctx->resp.len = 0;
+    ctx->resp.body[0] = '\0';
+
+    esp_http_client_config_t cfg = {
+        .url = ctx->url,
+        .event_handler = on_http_event,
+        .user_data = &ctx->resp,
+        .timeout_ms = 15000,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (client == NULL) {
+        return false;
+    }
+
+    esp_http_client_set_header(client, "Authorization", ctx->auth);
+    const esp_err_t err = esp_http_client_perform(client);
+    const int status = esp_http_client_get_status_code(client);
+    esp_http_client_cleanup(client);
+
+    if (err == ESP_OK && status == 200 && ctx->resp.len > 0) {
+        const int n = parse_states(ctx->resp.body, ctx->resp.len, ctx->scratch,
+                                   HA_MAX_DEVICES);
+        if (n >= 0) {
+            ha_lock();
+            memcpy(s_devices, ctx->scratch, sizeof(ha_device_t) * (size_t)n);
+            s_count = n;
+            s_last_ok_us = esp_timer_get_time();
+            ha_unlock();
+            ESP_LOGI(TAG, "%d active device%s (%u B states)",
+                     n, n == 1 ? "" : "s", (unsigned)ctx->resp.len);
+            return true;
+        }
+        return false;
+    }
+
+    if (status == 401 || status == 403) {
+        ESP_LOGE(TAG, "token rejected (%d): check MONITOR_HA_TOKEN", status);
+    } else {
+        ESP_LOGW(TAG, "poll failed (err=%s status=%d) retrying in %d s",
+                 esp_err_to_name(err), status, HA_RETRY_MS / 1000);
+    }
+    return false;
+}
+
+/*
+ * One service call. The domain comes from the entity id, so the UI only names
+ * the action ("turn_off", "open_cover", "media_pause"). The reply is a list of
+ * changed states; it is smaller than /api/states and immediately stale, so it
+ * is discarded and the poll that follows reads the truth.
+ */
+static void post_service(task_ctx_t *ctx, const ha_action_t *action)
+{
+    const char *dot = strchr(action->entity_id, '.');
+    if (dot == NULL) {
+        return;
+    }
+
+    char url[256];
+    snprintf(url, sizeof(url), "%s/api/services/%.*s/%s", ctx->base,
+             (int)(dot - action->entity_id), action->entity_id, action->service);
+
+    char body[96];
+    snprintf(body, sizeof(body), "{\"entity_id\":\"%s\"}", action->entity_id);
+
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .timeout_ms = 8000,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (client == NULL) {
+        return;
+    }
+
+    esp_http_client_set_header(client, "Authorization", ctx->auth);
+    esp_http_client_set_header(client, "Content-Type", "application/json");
+    esp_http_client_set_method(client, HTTP_METHOD_POST);
+    esp_http_client_set_post_field(client, body, (int)strlen(body));
+    const esp_err_t err = esp_http_client_perform(client);
+    const int status = esp_http_client_get_status_code(client);
+    esp_http_client_cleanup(client);
+
+    if (err == ESP_OK && status >= 200 && status < 300) {
+        ESP_LOGI(TAG, "%s %s -> %d", action->entity_id, action->service, status);
+    } else {
+        ESP_LOGW(TAG, "%s %s failed (err=%s status=%d)", action->entity_id,
+                 action->service, esp_err_to_name(err), status);
+    }
+}
+
+static void drain_actions(task_ctx_t *ctx)
+{
+    while (true) {
+        ha_action_t action;
+        ha_lock();
+        if (s_queue_len == 0) {
+            ha_unlock();
+            return;
+        }
+        action = s_queue[s_queue_head];
+        s_queue_head = (s_queue_head + 1) % HA_QUEUE_LEN;
+        s_queue_len--;
+        ha_unlock();
+
+        post_service(ctx, &action);
+    }
+}
+
 static void ha_task(void *arg)
 {
     task_ctx_t *ctx = (task_ctx_t *)arg;
     vTaskDelay(pdMS_TO_TICKS(HA_FIRST_DELAY_MS));
 
     while (true) {
-        bool ok = false;
-        ctx->resp.len = 0;
-        ctx->resp.body[0] = '\0';
-
-        esp_http_client_config_t cfg = {
-            .url = ctx->url,
-            .event_handler = on_http_event,
-            .user_data = &ctx->resp,
-            .timeout_ms = 15000,
-            .crt_bundle_attach = esp_crt_bundle_attach,
-        };
-        esp_http_client_handle_t client = esp_http_client_init(&cfg);
-        if (client != NULL) {
-            esp_http_client_set_header(client, "Authorization", ctx->auth);
-            const esp_err_t err = esp_http_client_perform(client);
-            const int status = esp_http_client_get_status_code(client);
-            esp_http_client_cleanup(client);
-
-            if (err == ESP_OK && status == 200 && ctx->resp.len > 0) {
-                const int n = parse_states(ctx->resp.body, ctx->resp.len, ctx->scratch,
-                                           HA_MAX_DEVICES);
-                if (n >= 0) {
-                    ha_lock();
-                    memcpy(s_devices, ctx->scratch, sizeof(ha_device_t) * (size_t)n);
-                    s_count = n;
-                    s_last_ok_us = esp_timer_get_time();
-                    ha_unlock();
-                    ok = true;
-                    ESP_LOGI(TAG, "%d active device%s (%u B states)",
-                             n, n == 1 ? "" : "s", (unsigned)ctx->resp.len);
-                }
-            } else if (status == 401 || status == 403) {
-                ESP_LOGE(TAG, "token rejected (%d): check MONITOR_HA_TOKEN", status);
-            } else {
-                ESP_LOGW(TAG, "poll failed (err=%s status=%d) retrying in %d s",
-                         esp_err_to_name(err), status, HA_RETRY_MS / 1000);
-            }
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(ok ? CONFIG_MONITOR_HA_PERIOD_S * 1000 : HA_RETRY_MS));
+        /* A tap wakes the task early: run the call, then read the states again
+           so the tile shows the result without waiting a whole period. */
+        drain_actions(ctx);
+        const bool ok = poll_once(ctx);
+        ulTaskNotifyTake(pdTRUE,
+                         pdMS_TO_TICKS(ok ? CONFIG_MONITOR_HA_PERIOD_S * 1000 : HA_RETRY_MS));
     }
 }
 
@@ -338,7 +465,12 @@ esp_err_t ha_start(void)
        move to PSRAM too -- no behaviour change, no internal-RAM pressure. */
     cJSON_Hooks hooks = {.malloc_fn = ha_json_alloc, .free_fn = ha_json_free};
 
-    snprintf(s_ctx.url, sizeof(s_ctx.url), "%s/api/states", CONFIG_MONITOR_HA_URL);
+    snprintf(s_ctx.base, sizeof(s_ctx.base), "%s", CONFIG_MONITOR_HA_URL);
+    size_t base_len = strlen(s_ctx.base);
+    while (base_len > 0 && s_ctx.base[base_len - 1] == '/') {
+        s_ctx.base[--base_len] = '\0'; /* one slash in the built URLs, never two */
+    }
+    snprintf(s_ctx.url, sizeof(s_ctx.url), "%s/api/states", s_ctx.base);
     snprintf(s_ctx.auth, sizeof(s_ctx.auth), "Bearer %s", CONFIG_MONITOR_HA_TOKEN);
 
     s_ctx.resp.body = heap_caps_malloc(HA_MAX_BODY, MALLOC_CAP_SPIRAM);
@@ -349,11 +481,33 @@ esp_err_t ha_start(void)
 
     cJSON_InitHooks(&hooks);
 
-    if (xTaskCreate(ha_task, "ha_poll", 8192, &s_ctx, 3, NULL) != pdPASS) {
+    if (xTaskCreate(ha_task, "ha_poll", 8192, &s_ctx, 3, &s_task) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     s_started = true;
 
     ESP_LOGI(TAG, "polling %s every %d s", s_ctx.url, CONFIG_MONITOR_HA_PERIOD_S);
+    return ESP_OK;
+}
+
+esp_err_t ha_call(const char *entity_id, const char *service)
+{
+    if (!s_started || s_task == NULL || entity_id == NULL || service == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    ha_lock();
+    if (s_queue_len >= HA_QUEUE_LEN) {
+        ha_unlock();
+        ESP_LOGW(TAG, "action queue full, %s dropped", entity_id);
+        return ESP_ERR_NO_MEM;
+    }
+    ha_action_t *slot = &s_queue[(s_queue_head + s_queue_len) % HA_QUEUE_LEN];
+    copy_str(slot->entity_id, sizeof(slot->entity_id), entity_id);
+    copy_str(slot->service, sizeof(slot->service), service);
+    s_queue_len++;
+    ha_unlock();
+
+    xTaskNotifyGive(s_task);
     return ESP_OK;
 }

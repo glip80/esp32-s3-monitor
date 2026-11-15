@@ -111,6 +111,94 @@ static void draw_wifi(lv_obj_t *p, int s, lv_color_t c)
     lv_obj_center(label);
 }
 
+/* ---- device kinds ------------------------------------------------------- */
+
+static void draw_plug(lv_obj_t *p, int s, lv_color_t c)
+{
+    shape(p, u(4, s), u(5, s), u(8, s), u(7, s), u(2, s), c);
+    shape(p, u(5, s), u(2, s), u(2, s), u(3, s), u(1, s), c);
+    shape(p, u(9, s), u(2, s), u(2, s), u(3, s), u(1, s), c);
+    shape(p, u(7, s), u(12, s), u(2, s), u(3, s), u(1, s), c);
+}
+
+static void draw_bulb(lv_obj_t *p, int s, lv_color_t c)
+{
+    shape(p, u(4, s), u(1, s), u(8, s), u(8, s), LV_RADIUS_CIRCLE, c);
+    shape(p, u(6, s), u(9, s), u(4, s), u(2, s), u(1, s), c);
+    shape(p, u(6, s), u(12, s), u(4, s), u(2, s), u(1, s), c);
+}
+
+static void draw_fan(lv_obj_t *p, int s, lv_color_t c)
+{
+    shape(p, u(7, s), u(7, s), u(2, s), u(2, s), LV_RADIUS_CIRCLE, c);
+    shape(p, u(7, s), u(1, s), u(2, s), u(5, s), u(1, s), c);
+    shape(p, u(7, s), u(10, s), u(2, s), u(5, s), u(1, s), c);
+    shape(p, u(1, s), u(7, s), u(5, s), u(2, s), u(1, s), c);
+    shape(p, u(10, s), u(7, s), u(5, s), u(2, s), u(1, s), c);
+}
+
+static void draw_curtain(lv_obj_t *p, int s, lv_color_t c)
+{
+    outline(p, u(2, s), u(2, s), u(12, s), u(12, s), u(1, s), u(1, s), c);
+    shape(p, u(4, s), u(4, s), u(3, s), u(8, s), u(1, s), c);
+    shape(p, u(9, s), u(4, s), u(3, s), u(8, s), u(1, s), c);
+}
+
+static void draw_garage(lv_obj_t *p, int s, lv_color_t c)
+{
+    shape(p, u(7, s), u(1, s), u(2, s), u(2, s), 0, c);
+    shape(p, u(5, s), u(3, s), u(6, s), u(2, s), 0, c);
+    shape(p, u(3, s), u(5, s), u(10, s), u(2, s), 0, c);
+    outline(p, u(4, s), u(7, s), u(8, s), u(8, s), u(1, s), u(1, s), c);
+    shape(p, u(4, s), u(10, s), u(8, s), u(1, s), 0, c);
+    shape(p, u(4, s), u(13, s), u(8, s), u(1, s), 0, c);
+}
+
+static void draw_tv(lv_obj_t *p, int s, lv_color_t c)
+{
+    outline(p, u(1, s), u(3, s), u(14, s), u(9, s), u(1, s), u(1, s), c);
+    shape(p, u(6, s), u(13, s), u(4, s), u(1, s), 0, c);
+    /* Stepped play triangle: reads as a triangle at 40 px, costs three rects. */
+    shape(p, u(6, s), u(5, s), u(2, s), u(5, s), 0, c);
+    shape(p, u(8, s), u(6, s), u(2, s), u(3, s), 0, c);
+    shape(p, u(10, s), u(7, s), u(2, s), u(1, s), 0, c);
+}
+
+static void draw_flame(lv_obj_t *p, int s, lv_color_t c)
+{
+    shape(p, u(7, s), u(1, s), u(2, s), u(3, s), u(1, s), c);
+    shape(p, u(5, s), u(4, s), u(6, s), u(4, s), u(2, s), c);
+    shape(p, u(3, s), u(8, s), u(10, s), u(5, s), u(2, s), c);
+}
+
+static void draw_lock(lv_obj_t *p, int s, lv_color_t c)
+{
+    outline(p, u(5, s), u(2, s), u(6, s), u(6, s), u(3, s), u(2, s), c);
+    shape(p, u(3, s), u(7, s), u(10, s), u(7, s), u(2, s), c);
+    shape(p, u(7, s), u(9, s), u(2, s), u(3, s), u(1, s), c);
+}
+
+static void draw_vacuum(lv_obj_t *p, int s, lv_color_t c)
+{
+    outline(p, u(2, s), u(3, s), u(12, s), u(12, s), LV_RADIUS_CIRCLE, u(2, s), c);
+    shape(p, u(5, s), u(1, s), u(6, s), u(2, s), u(1, s), c);
+    shape(p, u(6, s), u(7, s), u(4, s), u(4, s), LV_RADIUS_CIRCLE, c);
+}
+
+static void draw_door(lv_obj_t *p, int s, lv_color_t c)
+{
+    outline(p, u(4, s), u(2, s), u(8, s), u(12, s), u(1, s), u(1, s), c);
+    outline(p, u(6, s), u(5, s), u(4, s), u(5, s), u(1, s), u(1, s), c);
+    shape(p, u(9, s), u(8, s), u(1, s), u(1, s), LV_RADIUS_CIRCLE, c);
+}
+
+static void draw_bell(lv_obj_t *p, int s, lv_color_t c)
+{
+    outline(p, u(4, s), u(2, s), u(8, s), u(8, s), u(4, s), u(2, s), c);
+    shape(p, u(3, s), u(9, s), u(10, s), u(2, s), u(1, s), c);
+    shape(p, u(7, s), u(11, s), u(2, s), u(3, s), u(1, s), c);
+}
+
 lv_obj_t *ui_icon_create(lv_obj_t *parent, ui_icon_t kind, int size, lv_color_t color)
 {
     lv_obj_t *root = lv_obj_create(parent);
@@ -128,6 +216,17 @@ lv_obj_t *ui_icon_create(lv_obj_t *parent, ui_icon_t kind, int size, lv_color_t 
     case UI_ICON_CLOCK:   draw_clock(root, size, color); break;
     case UI_ICON_SUN:     draw_sun(root, size, color); break;
     case UI_ICON_WIFI:    draw_wifi(root, size, color); break;
+    case UI_ICON_PLUG:    draw_plug(root, size, color); break;
+    case UI_ICON_BULB:    draw_bulb(root, size, color); break;
+    case UI_ICON_FAN:     draw_fan(root, size, color); break;
+    case UI_ICON_CURTAIN: draw_curtain(root, size, color); break;
+    case UI_ICON_GARAGE:  draw_garage(root, size, color); break;
+    case UI_ICON_TV:      draw_tv(root, size, color); break;
+    case UI_ICON_FLAME:   draw_flame(root, size, color); break;
+    case UI_ICON_LOCK:    draw_lock(root, size, color); break;
+    case UI_ICON_VACUUM:  draw_vacuum(root, size, color); break;
+    case UI_ICON_DOOR:    draw_door(root, size, color); break;
+    case UI_ICON_BELL:    draw_bell(root, size, color); break;
     default:              break;
     }
     return root;

@@ -16,6 +16,7 @@ idf_component_register(
         "ui/ui_weather.c"
         "ui/ui_devices.c"
         "ui/ui_icons.c"
+        "ui/lv_mem_psram.c"
     INCLUDE_DIRS "." "bsp" "net" "ui"
     REQUIRES
         driver
@@ -35,3 +36,8 @@ idf_component_register(
         esp_lcd_touch_gt911
         esp_lvgl_adapter
 )
+
+# lv_mem_psram.c implements LVGL's custom allocator. Only liblvgl references
+# those symbols, and the linker scans libmain.a after liblvgl.a, so without an
+# explicit undefined symbol the object would be dropped and the link fails.
+target_link_options(${COMPONENT_LIB} INTERFACE "LINKER:--undefined=lv_mem_init")

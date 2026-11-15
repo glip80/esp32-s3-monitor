@@ -21,6 +21,12 @@ void ui_devices_refresh(void);
 /** @brief Number of active devices in the last render, for the tab label. */
 int ui_devices_count(void);
 
+/**
+ * @brief One-line status for the tab row: "6 ACTIVE · UPDATED 4S AGO",
+ * "NOTHING IS ACTIVE" or "HOME ASSISTANT OFFLINE".
+ */
+void ui_devices_status(char *out, size_t len);
+
 #ifdef __cplusplus
 }
 #endif
