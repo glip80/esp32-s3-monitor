@@ -465,3 +465,7 @@ Known limits:
 The bring-up recipe, the expander register map, and the panel-off triage list are
 in `skills/esp32-s3-touch-lcd-7c/SKILL.md` (also installed at
 `~/.agents/skills/esp32-s3-touch-lcd-7c`).
+
+USB port selection, flashing and recovery are in
+`skills/sync-esp32-7c/SKILL.md` (also installed at
+`~/.agents/skills/sync-esp32-7c`).
