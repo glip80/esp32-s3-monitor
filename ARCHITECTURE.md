@@ -118,7 +118,7 @@ entering a reboot loop.
 |---|---|
 | `monitor_wifi.c` | Station mode, reconnect, SNTP |
 | `weather.c` / `weather_text.c` | Open-Meteo poll (no API key), WMO code → text |
-| `ha_client.c` | `<url>/api/states` filter/rank to 32 active devices; `<url>/api/services/<domain>/<service>` on tap |
+| `ha_client.c` | `<url>/api/states` filtered/ranked into a 32-slot device store; `<url>/api/services/<domain>/<service>` on tap |
 | `http_service.c` | `GET /` dashboard page, `GET /api/metrics` JSON, `POST /update` OTA |
 | `monitor_remote.c` | Optional poller for any JSON object URL, one numeric key |
 
@@ -324,10 +324,11 @@ the vocabulary lives entirely here.
 
 `ha_task` fetches `/api/states` into a PSRAM body buffer, `parse_states` walks the cJSON
 tree, and `classify` maps each entity to an `ha_kind_t` (load / cover / media / climate /
-sensor / lock / vacuum) and an `active` flag. Everything idle, unavailable or in a
-housekeeping domain is dropped before the 32-entry store, then `sort_devices` +
-`kind_rank` produce the on-screen order. The list is rebuilt only when the active set
-changes; the age line updates in place.
+sensor / lock / vacuum). Entities in a housekeeping domain or with a housekeeping id suffix
+are dropped; everything else — active, idle or unavailable — enters the 32-slot store
+carrying `active` and `available` flags. `sort_devices` + `kind_rank` then order it
+active → idle → unavailable, then by kind, then by name. The grid is rebuilt only when the
+state signature changes; the age line updates in place.
 
 ### 4. Touch / expander reset — `Ch422g_touch_reset → Write_byte` (4 steps, intra-community)
 

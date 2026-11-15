@@ -120,11 +120,12 @@ The board has two Type-C sockets:
 | **USB** | native S3 USB (GPIO19/20) | `/dev/cu.usbmodem*` | **secondary** — logs and panic output, output-only (no REPL) |
 
 `panic_print_char()` in ESP-IDF writes to every configured channel, so a crash
-appears on *both* sockets. That is deliberate: the native USB link depends on
-CH422G **EXIO5**, which defaults high (CAN mode), and a stray write to that latch
-bit drops the port mid-boot. The UART socket has no such dependency, which is why
-it is the primary. `ch422g.c` never touches bit 5, and the touch-reset sequence
-deliberately drives only EXIO1 for that reason.
+appears on *both* sockets. That is deliberate: the native USB link is sensitive to
+CH422G **EXIO5** (`LCD_VDD_EN`, panel power), and a latch write that drops that bit
+mid-boot takes the port with it. The UART socket has no such dependency, which is
+why it is the primary. So the driver never writes a raw latch value: each helper
+reads the shadow, flips only its own bit and writes the whole word back, and the
+touch-reset sequence drives EXIO1 alone.
 
 If the native port is missing entirely, hold **BOOT**, plug the cable in, then
 release — the ROM downloader comes up and the port appears.
@@ -219,29 +220,6 @@ colours it from the WMO code, so there are no image assets to flash. The card
 shows the temperature and a single line of condition · humidity · wind; today's
 high/low is on the detail view.
 
-## Home Assistant
-
-The devices tab polls `<url>/api/states` every 30 s with a long-lived token and
-keeps only what is active: `switch`/`light`/`fan` on, a cover not closed, a media
-player playing or paused, a lock unlocked, a vacuum cleaning, or a binary sensor
-reading `on`. Everything unavailable, unknown or idle is dropped, and so is the
-housekeeping domains (`sun`, `update`, `person`, `button`, …). Rows are ranked
-loads → openings → media → climate → sensors, then by name.
-
-The body (tens of KB, and growing with every integration) and the cJSON nodes
-live in PSRAM, so internal RAM keeps its ~27 KiB for Wi-Fi and LVGL. The list is
-rebuilt only when the active set changes; the age line updates in place.
-
-| Setting | Default |
-|---|---|
-| `MONITOR_HA_URL` | empty — e.g. `http://homeassistant.local:8123` |
-| `MONITOR_HA_TOKEN` | empty — *Profile → Security → Long-lived access tokens* |
-| `MONITOR_HA_PERIOD_S` | `30` |
-
-The token is a bearer credential for the whole instance: set it in `sdkconfig`
-(or `menuconfig`) on the machine that flashes the board, and keep it out of
-shared copies of that file.
-
 | Setting | Default |
 |---|---|
 | `MONITOR_WEATHER_LAT` / `_LON` | `32.1663` / `34.8433` |
@@ -249,34 +227,38 @@ shared copies of that file.
 | `MONITOR_WEATHER_TZ` | `Asia/Jerusalem` |
 | `MONITOR_WEATHER_PERIOD_S` | `900` |
 
-The feed is fetched over plain HTTP: the HTTPS handshake fails against this build's
-certificate bundle, and the payload is public with no credentials.
+The weather feed is fetched over plain HTTP: the HTTPS handshake fails against this
+build's certificate bundle, and the payload is public with no credentials.
 
 ## Home Assistant
 
-The devices tab polls `<url>/api/states` every 15 s with a long-lived token and
-keeps every entity of a device domain — switch, light, fan, cover, climate,
-media player, lock, vacuum and binary sensor. Each one carries an `active` flag
-(on, open, playing, unlocked, cleaning, or a sensor reading `on`); the grid
-sorts lit devices first, then idle ones, then the ones that stopped reporting,
-and the status line reads `3 OF 7 ACTIVE`. Taps call
-`<url>/api/services/<domain>/<service>` and the states are re-read immediately,
-so a device that was switched off leaves the grid at once instead of at the
-next period.
+The devices tab polls `<url>/api/states` every 30 s with a long-lived token and keeps
+every entity of a device domain — switch, light, fan, cover, climate, media player, lock,
+vacuum and binary sensor. Each one carries an `active` flag (on, open, playing, unlocked,
+cleaning, or a sensor reading `on`) and an `available` flag (`false` for `unavailable` or
+`unknown`). The grid sorts lit devices first, then idle ones, then the ones that stopped
+reporting; a door or motion sensor has nothing to actuate and reads `STATUS`, and a tile
+that stopped reporting reads `NO DATA`. The status line reads
+`3 OF 7 ACTIVE | UPDATED 12S AGO`.
+
+Taps call `<url>/api/services/<domain>/<service>` and the states are re-read immediately,
+so a device that was switched off changes state at once instead of at the next period.
+
+`/api/states` does not carry `entity_category`, so housekeeping entities are dropped by id
+suffix (`_child_lock`, `_backlight`, `_update`, `_pre_release`, `_do_not_disturb`). Only
+the first 32 device entities survive into PSRAM, alongside the body and its cJSON nodes,
+so internal RAM keeps its ~27 KiB for Wi-Fi and LVGL. The list is rebuilt only when the
+state signature changes, so the age line updates in place.
 
 | Setting | Default |
 |---|---|
-| `MONITOR_HA_URL` | `http://192.168.68.104:8123` |
+| `MONITOR_HA_URL` | empty — e.g. `http://homeassistant.local:8123` |
 | `MONITOR_HA_TOKEN` | empty — *Profile → Security → Long-lived access tokens* |
-| `MONITOR_HA_PERIOD_S` | `15` |
+| `MONITOR_HA_PERIOD_S` | `30` |
 
-`/api/states` does not carry `entity_category`, so housekeeping entities are
-dropped by id suffix (`_child_lock`, `_backlight`, `_update`, `_pre_release`,
-`_do_not_disturb`) before the rest is ranked: loads, openings, media, climate,
-sensors, locks, vacuum. Only the first 32 survive into PSRAM.
-
-The token is a bearer credential for the whole instance: it belongs in
-`sdkconfig` (gitignored), never in `sdkconfig.defaults` or a shared copy.
+The token is a bearer credential for the whole instance: set it in `sdkconfig` (or
+`menuconfig`) on the machine that flashes the board, and keep it out of shared copies of
+that file — never in `sdkconfig.defaults`.
 
 ## Configure
 
