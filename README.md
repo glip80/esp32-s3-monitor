@@ -168,6 +168,7 @@ Headless options, useful in a script or a diff:
 ```sh
 sim/build/sim --shot frame.ppm --frames 400 --preset 2
 sim/build/sim --shot chart.ppm --tap 675,330    # opens the weather detail view
+sim/build/sim --shot dev.ppm --tap 230,75 --tap 94,240   # devices tab, then Boiler off
 sips -s format png frame.ppm --out frame.png
 ```
 
