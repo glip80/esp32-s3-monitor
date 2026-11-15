@@ -57,9 +57,9 @@ if cmp -s "$tmp/ai.ppm" "$tmp/ai_sheet.ppm"; then
     exit 1
 fi
 
-# Sheet -> "q" -> SEND. A missed key leaves SEND disabled on an empty draft and
-# the frame stays identical to ai_sheet.ppm, so this only passes if the key
-# press landed in the textarea and the message went through.
+# Sheet -> "q" -> SEND. A missed key leaves the draft empty and the frame stays
+# identical to ai_sheet.ppm, so this only passes if the key press landed in the
+# textarea and the message went through.
 "$bin" --shot "$tmp/ai_typed.ppm" --tab 2 \
     --tap 460,402 --tap 137,200 --tap 628,138 --frames "$frames" >/dev/null
 if cmp -s "$tmp/ai_sheet.ppm" "$tmp/ai_typed.ppm"; then
@@ -90,5 +90,34 @@ if cmp -s "$tmp/c4.ppm" "$tmp/c5.ppm"; then
     exit 1
 fi
 
+# --- orb state mapping ------------------------------------------------------
+# The orb carries the emotion in its hue, so every emotion has to produce its
+# own frame. Cropped to the card (page x 24..256, y 108..432) and at one fixed
+# frame count, so the rings and the equalizer sit at the same phase in all of
+# them: the only difference left is colour. A refactor that collapsed the
+# palette onto one hue would make these frames identical and fail here.
+for face in 0 1 3 4 5 6; do
+    "$bin" --shot "$tmp/o$face.ppm" --tab 2 --face "$face" --frames "$frames" \
+        --crop 24,108,232,324 >/dev/null
+done
+# Face 2 (curious) is not in the set: it shares the idle accent on purpose, so
+# six emotions are six frames rather than seven.
+hues=$(md5 -q "$tmp"/o0.ppm "$tmp"/o1.ppm "$tmp"/o3.ppm \
+                 "$tmp"/o4.ppm "$tmp"/o5.ppm "$tmp"/o6.ppm | sort -u | wc -l | tr -d ' ')
+if [ "$hues" -ne 6 ]; then
+    echo "check: FAIL - six emotions rendered $hues distinct orb frames, want 6" >&2
+    exit 1
+fi
+
+# A reply tagged [happy] must paint the orb exactly as --face 1 does, which puts
+# the whole emotion path (stream tag -> view -> renderer) in one comparison.
+"$bin" --shot "$tmp/o_reply.ppm" --tab 2 --chats 1 --frames "$frames" \
+    --crop 24,108,232,324 >/dev/null
+if ! cmp -s "$tmp/o1.ppm" "$tmp/o_reply.ppm"; then
+    echo "check: FAIL - a [happy] reply did not paint the orb like --face 1" >&2
+    exit 1
+fi
+
 echo "check: ok - deterministic frame, 4 distinct scenarios, weather tap, AI tab,"
-echo "           keyboard sheet, typed message, quick-prompt reply, transcript past the ring"
+echo "           keyboard sheet, typed message, quick-prompt reply, transcript past the ring,"
+echo "           six orb hues, reply tag on the orb"
