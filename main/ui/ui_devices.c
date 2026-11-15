@@ -86,7 +86,7 @@ static lv_obj_t *row_create(lv_obj_t *parent, const ha_device_t *d)
     lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
     lv_obj_set_width(name, 500);
     lv_label_set_text(name, d->name);
-    lv_obj_set_pos(name, TEXT_X, 4);
+    lv_obj_set_pos(name, TEXT_X, 2);
 
     lv_obj_t *id = lv_label_create(row);
     lv_obj_set_style_text_font(id, &lv_font_montserrat_12, 0);
@@ -94,7 +94,7 @@ static lv_obj_t *row_create(lv_obj_t *parent, const ha_device_t *d)
     lv_label_set_long_mode(id, LV_LABEL_LONG_DOT);
     lv_obj_set_width(id, 500);
     lv_label_set_text(id, d->entity_id);
-    lv_obj_set_pos(id, TEXT_X, 29);
+    lv_obj_set_pos(id, TEXT_X, 28);
 
     lv_obj_t *state = lv_label_create(row);
     lv_obj_set_style_text_font(state, &lv_font_montserrat_16, 0);

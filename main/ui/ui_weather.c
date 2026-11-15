@@ -5,6 +5,7 @@
 
 #include "esp_log.h"
 #include "lvgl.h"
+#include "ui_icons.h"
 #include "ui_theme.h"
 #include "weather.h"
 
@@ -15,11 +16,14 @@ static const char *TAG = "ui_weather";
 typedef struct {
     lv_obj_t *card;
     lv_obj_t *temp;
-    lv_obj_t *sub;
-    lv_obj_t *sun;      /*!< group: sun disc + rays                      */
-    lv_obj_t *cloud;    /*!< group: cloud body                          */
-    lv_obj_t *precip;   /*!< group: rain/snow drops                     */
-    lv_obj_t *bolt;     /*!< group: lightning                           */
+    lv_obj_t *cond;      /*!< "Mainly clear"                            */
+    lv_obj_t *humidity;  /*!< "72%"                                     */
+    lv_obj_t *wind;      /*!< "12 km/h"                                 */
+    lv_obj_t *sun;       /*!< group: sun disc + rays                    */
+    lv_obj_t *cloud;     /*!< group: overcast body                      */
+    lv_obj_t *cloud_small; /*!< group: the cloud in front of the sun    */
+    lv_obj_t *precip;    /*!< group: rain/snow drops                    */
+    lv_obj_t *bolt;      /*!< group: lightning                          */
 } weather_ui_t;
 
 static weather_ui_t s_wx;
@@ -61,10 +65,18 @@ static void build_icon(lv_obj_t *parent)
     /* Sun: disc plus four rays, which reads as a sun at this size. */
     s_wx.sun = group(parent);
     blob(s_wx.sun, 14, 14, 24, 24, UI_WARN, LV_RADIUS_CIRCLE);
-    blob(s_wx.sun, 24, 0, 4, 9, UI_WARN, 2);
-    blob(s_wx.sun, 24, 43, 4, 9, UI_WARN, 2);
-    blob(s_wx.sun, 0, 24, 9, 4, UI_WARN, 2);
-    blob(s_wx.sun, 43, 24, 9, 4, UI_WARN, 2);
+    blob(s_wx.sun, 24, 2, 4, 9, UI_WARN, 2);
+    blob(s_wx.sun, 24, 41, 4, 9, UI_WARN, 2);
+    blob(s_wx.sun, 2, 24, 9, 4, UI_WARN, 2);
+    blob(s_wx.sun, 41, 24, 9, 4, UI_WARN, 2);
+
+    /* Small cloud: sits over the sun's lower-right for "mainly clear" and
+       "partly cloudy". The sun stays centred -- pushing it out of the box left
+       a stray ray and a quarter-disc behind the big cloud. */
+    s_wx.cloud_small = group(parent);
+    blob(s_wx.cloud_small, 24, 34, 26, 10, UI_MUTED, 5);
+    blob(s_wx.cloud_small, 26, 28, 13, 13, UI_MUTED, LV_RADIUS_CIRCLE);
+    blob(s_wx.cloud_small, 36, 31, 11, 11, UI_MUTED, LV_RADIUS_CIRCLE);
 
     /* Cloud: two puffs over a rounded base. */
     s_wx.cloud = group(parent);
@@ -105,14 +117,11 @@ static void set_icon(int code)
     const bool storm = (code >= 95);
 
     show(s_wx.sun, clear || mostly);
-    show(s_wx.cloud, !clear);
+    show(s_wx.cloud_small, mostly);
+    show(s_wx.cloud, !clear && !mostly);
     show(s_wx.precip, rain || snow);
     show(s_wx.bolt, storm);
 
-    if (s_wx.sun != NULL) {
-        /* Push the sun behind the cloud's shoulder when both are out. */
-        lv_obj_set_pos(s_wx.sun, mostly ? -12 : 0, mostly ? -10 : 0);
-    }
     if (s_wx.precip != NULL) {
         /* Recolour the drops themselves: snow reads as the cloud's grey. */
         for (uint32_t i = 0; i < lv_obj_get_child_count(s_wx.precip); i++) {
@@ -245,6 +254,15 @@ static void update_detail(void)
 /* ------------------------------------------------------------------------- */
 /* Card                                                                       */
 /* ------------------------------------------------------------------------- */
+static lv_obj_t *sub_label(lv_obj_t *parent, const char *text)
+{
+    lv_obj_t *label = lv_label_create(parent);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(label, UI_MUTED, 0);
+    lv_label_set_text(label, text);
+    return label;
+}
+
 static void on_card_clicked(lv_event_t *e)
 {
     (void)e;
@@ -272,13 +290,13 @@ lv_obj_t *ui_weather_create(lv_obj_t *parent, int x, int y, int w, int h)
     lv_obj_set_style_text_color(label, UI_MUTED, 0);
     lv_obj_set_style_text_letter_space(label, 1, 0);
     lv_label_set_text(label, CONFIG_MONITOR_WEATHER_LABEL);
-    lv_obj_set_pos(label, UI_PAD, 17);
+    lv_obj_set_pos(label, UI_PAD, UI_PAD_TOP);
 
     /* Condition icon in the top-right corner, drawn from primitives. */
     lv_obj_t *icon = lv_obj_create(s_wx.card);
     lv_obj_remove_style_all(icon);
     lv_obj_set_size(icon, ICON_SIZE, ICON_SIZE);
-    lv_obj_set_pos(icon, w - ICON_SIZE - 14, 14);
+    lv_obj_set_pos(icon, w - ICON_SIZE - 14, UI_PAD_TOP - 2);
     lv_obj_set_style_bg_opa(icon, LV_OPA_TRANSP, 0);
     lv_obj_set_scrollable(icon, false);
     build_icon(icon);
@@ -292,15 +310,27 @@ lv_obj_t *ui_weather_create(lv_obj_t *parent, int x, int y, int w, int h)
     /* Sit on the same baseline as a metric value: sub row first, then the gap
        the mock leaves between the two. */
     const int value_h = lv_font_get_line_height(&lv_font_montserrat_36);
-    lv_obj_set_pos(s_wx.temp, UI_PAD, h - UI_PAD - 15 - 6 - value_h);
+    lv_obj_set_pos(s_wx.temp, UI_PAD, h - UI_PAD_BOTTOM - 16 - 8 - value_h);
 
-    s_wx.sub = lv_label_create(s_wx.card);
-    lv_obj_set_style_text_font(s_wx.sub, &lv_font_montserrat_12, 0);
-    lv_obj_set_style_text_color(s_wx.sub, UI_MUTED, 0);
-    lv_obj_set_width(s_wx.sub, w - 2 * UI_PAD);
-    lv_label_set_long_mode(s_wx.sub, LV_LABEL_LONG_DOT);
-    lv_label_set_text(s_wx.sub, "");
-    lv_obj_set_pos(s_wx.sub, UI_PAD, h - UI_PAD - 15);
+    /* Condition, humidity and wind on one line. The glyphs are drawn, not
+       emoji: Montserrat carries no emoji and the panel has no colour font. */
+    lv_obj_t *row = lv_obj_create(s_wx.card);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_pos(row, UI_PAD, h - UI_PAD_BOTTOM - 16);
+    lv_obj_set_style_pad_all(row, 0, 0);
+    lv_obj_set_style_pad_column(row, 6, 0);
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(row, false);
+    lv_obj_set_clickable(row, false); /* the card owns the tap */
+
+    s_wx.cond = sub_label(row, "");
+    ui_icon_create(row, UI_ICON_DROPLET, 10, UI_MUTED);
+    s_wx.humidity = sub_label(row, "--");
+    ui_icon_create(row, UI_ICON_WIND, 10, UI_MUTED);
+    s_wx.wind = sub_label(row, "--");
 
     return s_wx.card;
 }
@@ -317,7 +347,9 @@ void ui_weather_refresh(void)
 
     if (!wx.valid) {
         lv_label_set_text(s_wx.temp, "--");
-        lv_label_set_text(s_wx.sub, "no data");
+        lv_label_set_text(s_wx.cond, "no data");
+        lv_label_set_text(s_wx.humidity, "");
+        lv_label_set_text(s_wx.wind, "");
         return;
     }
 
@@ -325,10 +357,13 @@ void ui_weather_refresh(void)
     snprintf(buf, sizeof(buf), "%.0f\u00b0", (double)wx.temp_c);
     lv_label_set_text(s_wx.temp, buf);
 
-    char sub[64];
-    snprintf(sub, sizeof(sub), "%s \u00b7 %d%% \u00b7 %.0f km/h",
-             weather_condition_text(wx.code), wx.humidity, (double)wx.wind_kmh);
-    lv_label_set_text(s_wx.sub, sub);
+    lv_label_set_text(s_wx.cond, weather_condition_text(wx.code));
+
+    snprintf(buf, sizeof(buf), "%d%%", wx.humidity);
+    lv_label_set_text(s_wx.humidity, buf);
+
+    snprintf(buf, sizeof(buf), "%.0f km/h", (double)wx.wind_kmh);
+    lv_label_set_text(s_wx.wind, buf);
 
     set_icon(wx.code);
 

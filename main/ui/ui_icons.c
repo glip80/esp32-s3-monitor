@@ -111,6 +111,20 @@ static void draw_wifi(lv_obj_t *p, int s, lv_color_t c)
     lv_obj_center(label);
 }
 
+/* Humidity: a round bulb with a tapered neck. */
+static void draw_droplet(lv_obj_t *p, int s, lv_color_t c)
+{
+    shape(p, u(6, s), 0, u(4, s), u(8, s), u(2, s), c);
+    shape(p, u(4, s), u(6, s), u(8, s), u(8, s), LV_RADIUS_CIRCLE, c);
+}
+
+/* Wind: two streaks, the longer one curling down at its end. */
+static void draw_wind(lv_obj_t *p, int s, lv_color_t c)
+{
+    shape(p, 0, u(5, s), u(12, s), u(2, s), u(1, s), c);
+    shape(p, 0, u(10, s), u(8, s), u(2, s), u(1, s), c);
+    shape(p, u(11, s), u(5, s), u(2, s), u(4, s), u(1, s), c);
+}
 lv_obj_t *ui_icon_create(lv_obj_t *parent, ui_icon_t kind, int size, lv_color_t color)
 {
     lv_obj_t *root = lv_obj_create(parent);
@@ -128,6 +142,8 @@ lv_obj_t *ui_icon_create(lv_obj_t *parent, ui_icon_t kind, int size, lv_color_t 
     case UI_ICON_CLOCK:   draw_clock(root, size, color); break;
     case UI_ICON_SUN:     draw_sun(root, size, color); break;
     case UI_ICON_WIFI:    draw_wifi(root, size, color); break;
+    case UI_ICON_DROPLET: draw_droplet(root, size, color); break;
+    case UI_ICON_WIND:    draw_wind(root, size, color); break;
     default:              break;
     }
     return root;
