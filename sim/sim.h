@@ -4,13 +4,18 @@
  * Both backends build the UI through ui_dashboard_create() -- the firmware's own
  * entry point -- with the real main/ui sources compiled against the same LVGL
  * 9.6 tree the panel uses. Layout, styles, fonts and timers are the panel's code,
- * not a mock-up; only the panel driver, the touch controller and the data
- * sources are replaced (see fake_data.c and platform.c).
+ * not a mock-up; only the panel driver, the touch controller, the data sources
+ * and the adapter lock are replaced (sim/fake_data.c, sim/platform.c).
  */
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
+
+/* Fixed wall clock for headless runs: 2026-11-15 12:00:00 UTC. The header clock
+   reads time(), which platform.c overrides while the shot backend drives the
+   virtual clock, so two frames taken minutes apart are byte-identical. */
+#define SIM_EPOCH_S 1794744000
 
 typedef struct {
     bool shot;              /*!< headless: render, write a PPM, exit        */

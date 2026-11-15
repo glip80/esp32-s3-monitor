@@ -1,6 +1,9 @@
 /*
- * Host stand-in for the CMake-generated monitor_version.h. The Makefile passes
- * the git describe string in, so the footer reads the same as on the panel.
+ * Host stand-in for the CMake-generated monitor_version.h.
+ *
+ * The real one carries the release plus the commit count (cmake/version.cmake);
+ * here the Makefile passes whatever `git describe --always --dirty` says, which
+ * is enough to tell two simulator builds apart.
  */
 #pragma once
 
