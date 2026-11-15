@@ -10,13 +10,11 @@
 #include <time.h>
 
 #include "board_config.h"
-#include "esp_app_desc.h"
-#include "esp_idf_version.h"
 #include "esp_lv_adapter.h"
 #include "esp_log.h"
-#include "esp_ota_ops.h"
 #include "lvgl.h"
 #include "metrics.h"
+#include "monitor_version.h"
 #include "ui_devices.h"
 #include "ui_icons.h"
 #include "ui_theme.h"
@@ -457,9 +455,6 @@ static void build_tabs(lv_obj_t *scr)
 
 static void build_footer(lv_obj_t *scr)
 {
-    const esp_app_desc_t *desc = esp_app_get_description();
-    const esp_partition_t *running = esp_ota_get_running_partition();
-
     s_footer_ip = lv_label_create(scr);
     lv_obj_set_style_text_font(s_footer_ip, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_footer_ip, UI_MUTED, 0);
@@ -467,15 +462,14 @@ static void build_footer(lv_obj_t *scr)
     lv_label_set_text(s_footer_ip, "no link");
     lv_obj_set_pos(s_footer_ip, UI_MARGIN, UI_FOOTER_Y);
 
-    char ver[72];
-    snprintf(ver, sizeof(ver), "v%s \xC2\xB7 %s \xC2\xB7 ESP-IDF %s", desc->version,
-             running != NULL ? running->label : "?", IDF_VER);
-
+    /* Which build is on the panel. The console prints the release at boot, but
+       the panel is what you look at when the console is not attached, so the
+       build number (git commit count) sits in the footer. */
     s_footer_ver = lv_label_create(scr);
     lv_obj_set_style_text_font(s_footer_ver, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_footer_ver, UI_MUTED, 0);
     lv_obj_set_style_text_letter_space(s_footer_ver, 1, 0);
-    lv_label_set_text(s_footer_ver, ver);
+    lv_label_set_text(s_footer_ver, "v" MONITOR_VERSION);
     lv_obj_align(s_footer_ver, LV_ALIGN_TOP_RIGHT, -UI_MARGIN, UI_FOOTER_Y);
 }
 
