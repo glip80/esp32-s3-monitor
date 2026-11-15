@@ -317,7 +317,9 @@ static void to_upper(char *dst, size_t len, const char *src)
 
 static void tile_create(lv_obj_t *parent, const ha_device_t *d, int idx)
 {
-    const lv_color_t color = d->available ? kind_color(d->kind) : UI_MUTED;
+    /* Only a lit device wears its kind colour; an idle or offline tile is
+       grey, so "on" is visible without reading the state word. */
+    const lv_color_t color = (d->available && d->active) ? kind_color(d->kind) : UI_MUTED;
 
     lv_obj_t *tile = lv_obj_create(parent);
     lv_obj_set_scrollable(tile, false);
