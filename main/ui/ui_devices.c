@@ -43,6 +43,9 @@ enum {
     ACT_PLAY = 5,
     ACT_LOCK = 6,
     ACT_RETURN = 7,
+    ACT_ON = 8,
+    ACT_UNLOCK = 9,
+    ACT_START = 10,
 };
 
 static lv_obj_t *s_page;
@@ -81,6 +84,9 @@ static const char *service_for(int act)
     case ACT_PLAY:   return "media_play";
     case ACT_LOCK:   return "lock";
     case ACT_RETURN: return "return_to_base";
+    case ACT_ON:     return "turn_on";
+    case ACT_UNLOCK: return "unlock";
+    case ACT_START:  return "start";
     default:         return NULL;
     }
 }
@@ -142,8 +148,8 @@ static ui_icon_t icon_for(const ha_device_t *d)
 static void on_action(lv_event_t *e)
 {
     const intptr_t code = (intptr_t)lv_event_get_user_data(e);
-    const int idx = (int)(code >> 3);
-    const int act = (int)(code & 7);
+    const int idx = (int)(code >> 4);
+    const int act = (int)(code & 15);
 
     char entity_id[HA_ID_LEN];
     char state[HA_STATE_LEN];
@@ -190,7 +196,7 @@ static lv_obj_t *tile_button(lv_obj_t *parent, int x, int w, const char *text,
     lv_obj_set_style_shadow_width(btn, 0, 0);
     lv_obj_set_style_pad_all(btn, 0, 0);
     lv_obj_add_event_cb(btn, on_action, LV_EVENT_CLICKED,
-                        (void *)(intptr_t)((idx << 3) | act));
+                        (void *)(intptr_t)((idx << 4) | act));
 
     lv_obj_t *label = lv_label_create(btn);
     lv_obj_set_style_text_font(label, &lv_font_montserrat_12, 0);
@@ -203,6 +209,16 @@ static lv_obj_t *tile_button(lv_obj_t *parent, int x, int w, const char *text,
 
 static void single_action(lv_obj_t *tile, const ha_device_t *d, int idx)
 {
+    if (!d->available) {
+        lv_obj_t *note = lv_label_create(tile);
+        lv_obj_set_style_text_font(note, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_color(note, UI_MUTED, 0);
+        lv_obj_set_style_text_letter_space(note, 1, 0);
+        lv_label_set_text(note, "NO DATA");
+        lv_obj_align(note, LV_ALIGN_BOTTOM_MID, 0, -18);
+        return;
+    }
+
     int act = ACT_OFF;
     const char *text = "TURN OFF";
 
@@ -211,18 +227,33 @@ static void single_action(lv_obj_t *tile, const ha_device_t *d, int idx)
         if (strcmp(d->state, "paused") == 0) {
             act = ACT_PLAY;
             text = "PLAY";
-        } else {
+        } else if (strcmp(d->state, "playing") == 0 ||
+                   strcmp(d->state, "buffering") == 0) {
             act = ACT_PAUSE;
             text = "PAUSE";
+        } else {
+            act = ACT_ON;
+            text = "TURN ON";
         }
         break;
     case HA_KIND_LOCK:
-        act = ACT_LOCK;
-        text = "LOCK";
+        if (strcmp(d->state, "locked") == 0) {
+            act = ACT_UNLOCK;
+            text = "UNLOCK";
+        } else {
+            act = ACT_LOCK;
+            text = "LOCK";
+        }
         break;
     case HA_KIND_VACUUM:
-        act = ACT_RETURN;
-        text = "RETURN";
+        if (strcmp(d->state, "docked") == 0 || strcmp(d->state, "idle") == 0 ||
+            strcmp(d->state, "off") == 0) {
+            act = ACT_START;
+            text = "START";
+        } else {
+            act = ACT_RETURN;
+            text = "RETURN";
+        }
         break;
     case HA_KIND_SENSOR: {
         /* A door or a motion sensor has nothing to switch: say so instead of
@@ -235,7 +266,17 @@ static void single_action(lv_obj_t *tile, const ha_device_t *d, int idx)
         lv_obj_align(note, LV_ALIGN_BOTTOM_MID, 0, -18);
         return;
     }
-    default:
+    default: /* loads and climate: on / off */
+        if (strcmp(d->state, "on") == 0 || strcmp(d->state, "heat") == 0 ||
+            strcmp(d->state, "cool") == 0 || strcmp(d->state, "auto") == 0 ||
+            strcmp(d->state, "heat_cool") == 0 || strcmp(d->state, "dry") == 0 ||
+            strcmp(d->state, "fan_only") == 0) {
+            act = ACT_OFF;
+            text = "TURN OFF";
+        } else {
+            act = ACT_ON;
+            text = "TURN ON";
+        }
         break;
     }
 
@@ -276,7 +317,7 @@ static void to_upper(char *dst, size_t len, const char *src)
 
 static void tile_create(lv_obj_t *parent, const ha_device_t *d, int idx)
 {
-    const lv_color_t color = kind_color(d->kind);
+    const lv_color_t color = d->available ? kind_color(d->kind) : UI_MUTED;
 
     lv_obj_t *tile = lv_obj_create(parent);
     lv_obj_set_scrollable(tile, false);
@@ -302,7 +343,11 @@ static void tile_create(lv_obj_t *parent, const ha_device_t *d, int idx)
     lv_obj_set_pos(name, 8, 58);
 
     char upper[HA_STATE_LEN];
-    to_upper(upper, sizeof(upper), d->state);
+    if (d->available) {
+        to_upper(upper, sizeof(upper), d->state);
+    } else {
+        snprintf(upper, sizeof(upper), "NO DATA");
+    }
     lv_obj_t *state = lv_label_create(tile);
     lv_obj_set_style_text_font(state, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(state, color, 0);
@@ -318,6 +363,13 @@ static void tile_create(lv_obj_t *parent, const ha_device_t *d, int idx)
         single_action(tile, d, idx);
     }
 
+    /* Lit devices are full strength; idle ones recede; a device that stopped
+       reporting recedes further. A tap in flight dims its own tile. */
+    if (!d->available) {
+        lv_obj_set_style_opa(tile, LV_OPA_30, 0);
+    } else if (!d->active) {
+        lv_obj_set_style_opa(tile, LV_OPA_60, 0);
+    }
     if (strcmp(d->entity_id, s_pending_id) == 0) {
         lv_obj_set_style_opa(tile, LV_OPA_40, 0);
     }
@@ -413,7 +465,7 @@ void ui_devices_refresh(void)
     if (!online && n == 0) {
         show_empty("HOME ASSISTANT OFFLINE", "no token, wrong URL, or the host is down", true);
     } else if (n == 0) {
-        show_empty("NOTHING IS ACTIVE", "switches off, doors closed, nothing playing", false);
+        show_empty("NO DEVICES", "check MONITOR_HA_URL and MONITOR_HA_TOKEN", false);
     } else {
         for (int i = 0; i < n; i++) {
             tile_create(s_grid, &devices[i], i);
@@ -421,7 +473,7 @@ void ui_devices_refresh(void)
     }
     ha_unlock();
 
-    ESP_LOGI(TAG, "rendered %d active device%s", n, n == 1 ? "" : "s");
+    ESP_LOGI(TAG, "rendered %d device%s", n, n == 1 ? "" : "s");
 }
 
 int ui_devices_count(void)
@@ -436,7 +488,8 @@ void ui_devices_status(char *out, size_t len)
     }
 
     ha_lock();
-    const int n = ha_device_count();
+    const int total = ha_device_count();
+    const int active = ha_active_count();
     const bool online = ha_online();
     const int age = ha_age_s();
     ha_unlock();
@@ -445,10 +498,11 @@ void ui_devices_status(char *out, size_t len)
         snprintf(out, len, "HOME ASSISTANT OFFLINE");
     } else if (!online) {
         snprintf(out, len, "HOME ASSISTANT OFFLINE %dS", age);
-    } else if (n == 0) {
-        snprintf(out, len, "NOTHING IS ACTIVE");
+    } else if (total == 0) {
+        snprintf(out, len, "NO DEVICES");
     } else {
-        snprintf(out, len, "%d ACTIVE \xC2\xB7 UPDATED %dS AGO", n, age < 0 ? 0 : age);
+        snprintf(out, len, "%d OF %d ACTIVE \xC2\xB7 UPDATED %dS AGO", active, total,
+                 age < 0 ? 0 : age);
     }
 }
 

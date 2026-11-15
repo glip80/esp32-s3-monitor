@@ -17,11 +17,12 @@ LVGL 9.
 - Two tabs on the 800×480 panel. **Dashboard** carries six live cards — SoC
   temperature, free internal heap, free PSRAM, Wi-Fi RSSI, uptime and the
   Herzliya weather. **Devices** is a grid of square tiles, one per Home
-  Assistant entity that is doing something right now.
-- Each tile is a button with the glyph for its kind. A switch, light, fan or
-  lock gets the single action that applies (`TURN OFF`, `LOCK`, …); a cover
-  gets three — open, stop, close; a media player toggles play/pause. A door or
-  motion sensor has nothing to actuate and reads `STATUS` instead.
+  Assistant device: the active half is lit, idle entities are dimmed and
+  offline ones are greyed with `NO DATA`.
+- Each tile is a button with the glyph for its kind and the action that flips
+  its state: `TURN OFF` / `TURN ON`, `LOCK` / `UNLOCK`, `PAUSE` / `PLAY`, and
+  for a cover three square buttons — open, stop, close. A door or motion
+  sensor has nothing to actuate and reads `STATUS`.
 - Header: the configured dashboard name, and the clock on the right with the
   link dot beside it. Footer: the board's IP on the left and
   `v1.3.0 · ota_0 · ESP-IDF v5.5.6` on the right.
@@ -181,9 +182,11 @@ certificate bundle, and the payload is public with no credentials.
 ## Home Assistant
 
 The devices tab polls `<url>/api/states` every 15 s with a long-lived token and
-keeps only what is active: a switch, light or fan that is on, a cover that is
-not closed, a media player playing or paused, a lock unlocked, a vacuum
-cleaning, or a binary sensor reading `on`. Taps call
+keeps every entity of a device domain — switch, light, fan, cover, climate,
+media player, lock, vacuum and binary sensor. Each one carries an `active` flag
+(on, open, playing, unlocked, cleaning, or a sensor reading `on`); the grid
+sorts lit devices first, then idle ones, then the ones that stopped reporting,
+and the status line reads `3 OF 7 ACTIVE`. Taps call
 `<url>/api/services/<domain>/<service>` and the states are re-read immediately,
 so a device that was switched off leaves the grid at once instead of at the
 next period.

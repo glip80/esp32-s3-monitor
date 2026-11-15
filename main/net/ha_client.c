@@ -46,6 +46,7 @@ typedef struct {
 static task_ctx_t s_ctx;
 static ha_device_t s_devices[HA_MAX_DEVICES];
 static int s_count;
+static int s_active;
 static int64_t s_last_ok_us;
 static bool s_started;
 static SemaphoreHandle_t s_lock;
@@ -68,43 +69,69 @@ static int s_queue_len;
  * so is every domain that is housekeeping rather than a device (sun, backup,
  * update, todo, tts, select, button, person).
  */
-static ha_kind_t classify(const char *domain, const char *state)
+/*
+ * What kind of device the entity is. Unlike the first version this keeps idle
+ * and offline entities as well: the devices tab now shows the whole house, with
+ * the active half lit and the rest dimmed, so "off" is a state to draw, not a
+ * reason to drop the row.
+ */
+static ha_kind_t classify(const char *domain)
 {
     if (strcmp(domain, "switch") == 0 || strcmp(domain, "light") == 0 ||
         strcmp(domain, "fan") == 0 || strcmp(domain, "input_boolean") == 0 ||
         strcmp(domain, "siren") == 0 || strcmp(domain, "humidifier") == 0) {
-        return strcmp(state, "on") == 0 ? HA_KIND_LOAD : HA_KIND_NONE;
+        return HA_KIND_LOAD;
     }
     if (strcmp(domain, "cover") == 0) {
-        return (strcmp(state, "open") == 0 || strcmp(state, "opening") == 0 ||
-                strcmp(state, "closing") == 0)
-                   ? HA_KIND_COVER
-                   : HA_KIND_NONE;
+        return HA_KIND_COVER;
     }
     if (strcmp(domain, "climate") == 0 || strcmp(domain, "water_heater") == 0) {
-        return (strcmp(state, "off") == 0 || strcmp(state, "unavailable") == 0 ||
-                strcmp(state, "unknown") == 0)
-                   ? HA_KIND_NONE
-                   : HA_KIND_CLIMATE;
+        return HA_KIND_CLIMATE;
     }
     if (strcmp(domain, "media_player") == 0) {
-        return (strcmp(state, "playing") == 0 || strcmp(state, "paused") == 0 ||
-                strcmp(state, "buffering") == 0)
-                   ? HA_KIND_MEDIA
-                   : HA_KIND_NONE;
+        return HA_KIND_MEDIA;
     }
     if (strcmp(domain, "binary_sensor") == 0) {
-        return strcmp(state, "on") == 0 ? HA_KIND_SENSOR : HA_KIND_NONE;
+        return HA_KIND_SENSOR;
     }
     if (strcmp(domain, "lock") == 0) {
-        return strcmp(state, "unlocked") == 0 ? HA_KIND_LOCK : HA_KIND_NONE;
+        return HA_KIND_LOCK;
     }
     if (strcmp(domain, "vacuum") == 0) {
-        return (strcmp(state, "cleaning") == 0 || strcmp(state, "returning") == 0)
-                   ? HA_KIND_VACUUM
-                   : HA_KIND_NONE;
+        return HA_KIND_VACUUM;
     }
     return HA_KIND_NONE;
+}
+
+static bool state_available(const char *state)
+{
+    return strcmp(state, "unavailable") != 0 && strcmp(state, "unknown") != 0;
+}
+
+/* "Active" means a person would want to see it lit: a switch that is on, a
+   cover that is not closed, a player that is playing, a door that is open. */
+static bool is_active(ha_kind_t kind, const char *state)
+{
+    switch (kind) {
+    case HA_KIND_LOAD:
+        return strcmp(state, "on") == 0;
+    case HA_KIND_COVER:
+        return strcmp(state, "open") == 0 || strcmp(state, "opening") == 0 ||
+               strcmp(state, "closing") == 0;
+    case HA_KIND_CLIMATE:
+        return strcmp(state, "off") != 0;
+    case HA_KIND_MEDIA:
+        return strcmp(state, "playing") == 0 || strcmp(state, "paused") == 0 ||
+               strcmp(state, "buffering") == 0;
+    case HA_KIND_SENSOR:
+        return strcmp(state, "on") == 0;
+    case HA_KIND_LOCK:
+        return strcmp(state, "unlocked") == 0;
+    case HA_KIND_VACUUM:
+        return strcmp(state, "cleaning") == 0 || strcmp(state, "returning") == 0;
+    default:
+        return false;
+    }
 }
 
 /* Loads first, then openings, then media and climate, then sensors: the list
@@ -123,15 +150,27 @@ static int kind_rank(ha_kind_t kind)
     }
 }
 
+static int state_rank(const ha_device_t *d)
+{
+    if (!d->available) {
+        return 2;
+    }
+    return d->active ? 0 : 1;
+}
+
+/* Lit devices first, then idle ones, then the ones that stopped reporting;
+   inside a band the same loads -> openings -> media -> climate order. */
 static void sort_devices(ha_device_t *list, int n)
 {
     for (int i = 1; i < n; i++) {
         const ha_device_t tmp = list[i];
         int j = i - 1;
         while (j >= 0 &&
-               (kind_rank(list[j].kind) > kind_rank(tmp.kind) ||
-                (kind_rank(list[j].kind) == kind_rank(tmp.kind) &&
-                 strcasecmp(list[j].name, tmp.name) > 0))) {
+               (state_rank(&list[j]) > state_rank(&tmp) ||
+                (state_rank(&list[j]) == state_rank(&tmp) &&
+                 (kind_rank(list[j].kind) > kind_rank(tmp.kind) ||
+                  (kind_rank(list[j].kind) == kind_rank(tmp.kind) &&
+                   strcasecmp(list[j].name, tmp.name) > 0))))) {
             list[j + 1] = list[j];
             j--;
         }
@@ -206,7 +245,7 @@ static int parse_states(const char *json, size_t len, ha_device_t *out, int max)
         memcpy(domain, id->valuestring, domain_len);
         domain[domain_len] = '\0';
 
-        const ha_kind_t kind = classify(domain, value->valuestring);
+        const ha_kind_t kind = classify(domain);
         if (kind == HA_KIND_NONE) {
             continue;
         }
@@ -220,6 +259,8 @@ static int parse_states(const char *json, size_t len, ha_device_t *out, int max)
         copy_str(d->state, sizeof(d->state), value->valuestring);
         copy_str(d->domain, sizeof(d->domain), domain);
         d->kind = kind;
+        d->available = state_available(value->valuestring);
+        d->active = d->available && is_active(kind, value->valuestring);
 
         const cJSON *attrs = cJSON_GetObjectItemCaseSensitive(state, "attributes");
         const cJSON *friendly = attrs != NULL
@@ -303,10 +344,17 @@ static bool poll_once(task_ctx_t *ctx)
             ha_lock();
             memcpy(s_devices, ctx->scratch, sizeof(ha_device_t) * (size_t)n);
             s_count = n;
+            s_active = 0;
+            for (int i = 0; i < n; i++) {
+                if (s_devices[i].active) {
+                    s_active++;
+                }
+            }
+            const int active = s_active;
             s_last_ok_us = esp_timer_get_time();
             ha_unlock();
-            ESP_LOGI(TAG, "%d active device%s (%u B states)",
-                     n, n == 1 ? "" : "s", (unsigned)ctx->resp.len);
+            ESP_LOGI(TAG, "%d device%s, %d active (%u B states)",
+                     n, n == 1 ? "" : "s", active, (unsigned)ctx->resp.len);
             return true;
         }
         return false;
@@ -425,6 +473,11 @@ const ha_device_t *ha_devices(void)
 int ha_device_count(void)
 {
     return s_count;
+}
+
+int ha_active_count(void)
+{
+    return s_active;
 }
 
 int ha_age_s(void)

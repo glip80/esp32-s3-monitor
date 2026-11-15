@@ -47,6 +47,8 @@ typedef struct {
     char domain[HA_DOMAIN_LEN];      /*!< "switch", "cover", ...                 */
     char device_class[HA_CLASS_LEN]; /*!< "garage", "door", "motion", ...        */
     ha_kind_t kind;
+    bool active;    /*!< doing something right now (on, open, playing, ...) */
+    bool available; /*!< the entity reported a state, not unavailable/unknown */
 } ha_device_t;
 
 /** @brief Start the polling task. Needs MONITOR_HA_URL and MONITOR_HA_TOKEN. */
@@ -58,8 +60,11 @@ void ha_unlock(void);
 /** @brief Active devices, newest poll first; valid only between lock/unlock. */
 const ha_device_t *ha_devices(void);
 
-/** @brief Number of entries in ha_devices(). */
+/** @brief Number of entries in ha_devices() (active, idle and unavailable). */
 int ha_device_count(void);
+
+/** @brief Entries whose active flag is set, for the tab status line. */
+int ha_active_count(void);
 
 /** @brief Seconds since the last successful poll, -1 if there was none. */
 int ha_age_s(void);
