@@ -16,10 +16,10 @@ HUD orb that takes the emotion of the reply. Nothing leaves the LAN.
   (lower/upper/digits/symbols). `✓`, `Enter` and `SEND` all send; the keyboard icon, `X`
   and `CANCEL` close. An empty draft sends nothing, and sending again while a
   reply streams stops it (the partial answer is kept).
-- **Orb** — three counter-rotating rings, a sphere and an 18-band equalizer. The reply's
-  `[emotion]` tag picks the hue (cyan neutral/curious, green happy, blue sad, red angry,
-  amber surprised, violet sleepy); `THINKING 7S` counts the wait of a cold model load and
-  the label reads `[ THINKING ]` / `[ SPEAKING ]` / `[ OFFLINE ]`.
+- **Orb** — three segmented rings plus a sweeping arc, a sphere and an 18-band equalizer.
+  The reply's `[emotion]` tag picks the hue (cyan neutral/curious, green happy, blue sad,
+  red angry, amber surprised, violet sleepy); `THINKING 7S` counts the wait of a cold model
+  load and the label reads `[ THINKING ]` / `[ SPEAKING ]` / `[ OFFLINE ]`.
 
 ## The protocol
 
@@ -84,13 +84,12 @@ sim/build/sim --shot ai.ppm --tab 2 --frames 400        # the AI tab, headless
 sim/build/sim --shot reply.ppm --tab 2 --tap 352,356    # a quick prompt, then the reply
 sim/build/sim --shot kb.ppm --tab 2 --tap 460,402       # the keyboard sheet
 sim/build/sim --shot sad.ppm --tab 2 --face 3           # force an emotion (0..6)
-make sim-check                                          # determinism + 7 assertions
+make sim-check                                          # determinism + 10 assertions
 ```
 
 `sim/fake_ai.c` replays a scripted reply against the virtual clock, so a frame is
 reproducible and the keyboard path can be asserted: the sheet frame and the typed frame
-can only differ if a key press reached the textarea, because SEND is disabled on an empty
-draft.
+can only differ if a key press reached the textarea, because an empty draft sends nothing.
 
 ## Tests
 

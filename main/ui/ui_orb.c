@@ -1,8 +1,8 @@
 /*
- * HUD orb renderer: three segmented rings, a sphere that follows the audio
- * level, corner brackets and an 18-band equalizer.
+ * HUD orb renderer: three segmented rings, one sweeping arc, a sphere that
+ * follows the audio level, corner brackets and an 18-band equalizer.
  *
- * A dozen LVGL objects, no canvas and no per-frame redraw: a ring is a set of
+ * Sixteen LVGL objects, no canvas and no per-frame redraw: a ring is a set of
  * `lv_arc`s spun by one `lv_anim` on a shared phase, the sphere is an `lv_obj`
  * scaled by `transform_scale`, and the equalizer is an `lv_chart` fed at 20 fps.
  * The emotion is carried by colour and tempo.

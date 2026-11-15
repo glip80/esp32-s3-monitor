@@ -291,11 +291,11 @@ model load.
 - **Transport:** `POST <url>/v1/chat/completions`, `stream: true`,
   `chat_template_kwargs.enable_thinking = false` (without it Qwen spends the whole budget
   on reasoning and `delta.content` stays empty). Plain HTTP with a bearer key, LAN only.
-- **Orb:** three counter-rotating `lv_arc` rings, a sphere scaled by the audio level and
-  an 18-band equalizer (`lv_chart`). A dozen objects, no canvas, no image assets. The bars
-  are driven by a deterministic spectrum in this version; the 512-point FFT in
-  `bsp/audio_spectrum.c` is wired up with the voice work, when there is real PCM to feed
-  it.
+- **Orb:** three segmented `lv_arc` rings plus one sweeping arc, a sphere scaled by the
+  audio level and an 18-band equalizer (`lv_chart`). Sixteen objects, no canvas, no image
+  assets. The bars are driven by a deterministic spectrum in this version; the 512-point
+  FFT in `bsp/audio_spectrum.c` is wired up with the voice work, when there is real PCM to
+  feed it.
 - **Defaults:** `http://192.168.68.104:8088` (oMLX listens on 8088, not 8000) and
   `Qwen3.6-35B-A3B-OptiQ-4bit`. The key is `~/.omlx/lan_api_key.txt`; empty URL or key
   leaves the tab saying `OFFLINE - NO oMLX`.
