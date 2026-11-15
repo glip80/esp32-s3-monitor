@@ -344,6 +344,8 @@ badge over a dark caption strip; a camera that has never delivered a frame
 shows a camera glyph and `NO SIGNAL`, and a camera that was live but has gone
 away keeps its last frame dimmed.
 
+![Cameras tab in the host simulator](docs/cameras-tab.png)
+
 Stills are deliberate: four open MJPEG transcodes would cost the dashboard four
 ffmpeg processes on the camera feeds, and the panel cannot decode four 10 fps
 streams anyway. One request per camera per 15 s is about 100 KB of PSRAM per
