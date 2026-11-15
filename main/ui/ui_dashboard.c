@@ -460,15 +460,6 @@ static void set_tab(int index)
     }
 }
 
-static void on_mac_back(void)
-{
-#if CONFIG_MONITOR_UI_START_MAC
-    set_tab(TAB_MAC);
-#else
-    set_tab(TAB_DASHBOARD);
-#endif
-}
-
 static void on_tab_clicked(lv_event_t *e)
 {
     set_tab((int)(intptr_t)lv_event_get_user_data(e));
