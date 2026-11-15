@@ -14,6 +14,7 @@
 #include "esp_log.h"
 #include "lvgl.h"
 #include "metrics.h"
+#include "monitor_version.h"
 #include "ui_devices.h"
 #include "ui_icons.h"
 #include "ui_theme.h"
@@ -462,6 +463,17 @@ static void build_tabs(lv_obj_t *scr)
 
 static void build_footer(lv_obj_t *scr)
 {
+    /* Which build is on the panel. The console prints the release at boot, but
+       the panel is what you look at when the console is not attached, so the
+       build number (git commit count) sits in the footer. */
+    lv_obj_t *version = lv_label_create(scr);
+    lv_obj_set_style_text_font(version, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(version, UI_MUTED, 0);
+    lv_obj_set_style_text_letter_space(version, 1, 0);
+    lv_obj_set_style_text_opa(version, LV_OPA_70, 0);
+    lv_label_set_text(version, "v" MONITOR_VERSION);
+    lv_obj_align(version, LV_ALIGN_TOP_LEFT, UI_MARGIN, UI_FOOTER_Y);
+
     s_footer = lv_label_create(scr);
     lv_obj_set_style_text_font(s_footer, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_footer, UI_MUTED, 0);

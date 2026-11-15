@@ -1,3 +1,5 @@
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+
 idf_component_register(
     SRCS
         "main.c"
@@ -17,7 +19,7 @@ idf_component_register(
         "ui/ui_devices.c"
         "ui/ui_icons.c"
         "ui/lv_mem_psram.c"
-    INCLUDE_DIRS "." "bsp" "net" "ui"
+    INCLUDE_DIRS "." "bsp" "net" "ui" "${CMAKE_BINARY_DIR}/generated"
     REQUIRES
         driver
         esp_lcd
@@ -45,3 +47,16 @@ idf_component_register(
 if(CONFIG_LV_USE_CUSTOM_MALLOC)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,-u,lv_mem_init")
 endif()
+
+# The panel footer shows the build, not the release: monitor_version.h is
+# rewritten from git on every build, so the number follows the commit that is
+# being flashed. Runs as a target so a new commit does not need a reconfigure.
+add_custom_target(monitor_version
+    COMMAND ${CMAKE_COMMAND}
+            -DREPO=${CMAKE_SOURCE_DIR}
+            -DBASE=${PROJECT_VER}
+            -DOUT=${CMAKE_BINARY_DIR}/generated/monitor_version.h
+            -P ${CMAKE_SOURCE_DIR}/cmake/version.cmake
+    BYPRODUCTS ${CMAKE_BINARY_DIR}/generated/monitor_version.h
+    COMMENT "monitor_version.h from git")
+add_dependencies(${COMPONENT_LIB} monitor_version)
