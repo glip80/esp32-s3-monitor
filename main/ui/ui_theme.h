@@ -43,7 +43,10 @@
 #define UI_CONTENT_W  (BSP_LCD_H_RES - 2 * UI_MARGIN)
 #define UI_CONTENT_H  (2 * UI_CARD_H + UI_GAP)
 #define UI_FOOTER_Y   (BSP_LCD_V_RES - 36)
-#define UI_PAD        20 /*!< inner padding of a card                       */
+#define UI_PAD        20 /*!< inner padding of a card, horizontal           */
+#define UI_PAD_TOP    16 /*!< label sits here                               */
+#define UI_PAD_BOTTOM 14 /*!< value sits this far off the bottom edge       */
+#define UI_VALUE_GAP  10 /*!< space between a value and its unit            */
 
 /* Content column shared by the cards, the weather card and the devices list. */
 #define UI_BODY_Y     UI_GRID_Y

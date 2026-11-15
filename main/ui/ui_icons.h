@@ -24,6 +24,8 @@ typedef enum {
     UI_ICON_CLOCK,    /*!< uptime                        */
     UI_ICON_SUN,      /*!< weather, clear sky            */
     UI_ICON_WIFI,     /*!< LVGL symbol, for the link pill */
+    UI_ICON_DROPLET,  /*!< humidity, weather sub-row      */
+    UI_ICON_WIND,     /*!< wind, weather sub-row          */
 } ui_icon_t;
 
 /**

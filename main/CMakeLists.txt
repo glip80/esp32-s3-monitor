@@ -16,6 +16,7 @@ idf_component_register(
         "ui/ui_weather.c"
         "ui/ui_devices.c"
         "ui/ui_icons.c"
+        "ui/lv_mem_psram.c"
     INCLUDE_DIRS "." "bsp" "net" "ui"
     REQUIRES
         driver
@@ -35,3 +36,12 @@ idf_component_register(
         esp_lcd_touch_gt911
         esp_lvgl_adapter
 )
+
+# LVGL's allocator (ui/lv_mem_psram.c) is referenced from liblvgl, which the
+# linker scans *before* libmain: without forcing the symbol the object is never
+# pulled in and lv_mem_init/lv_malloc_core stay undefined. -u keeps it in.
+# Only when the custom allocator is selected -- with the C-library one the
+# symbol does not exist and the link would fail.
+if(CONFIG_LV_USE_CUSTOM_MALLOC)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,-u,lv_mem_init")
+endif()

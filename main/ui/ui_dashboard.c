@@ -289,25 +289,41 @@ static void create_card(lv_obj_t *parent, metric_id_t id, int col, int row)
     lv_obj_set_style_text_color(label, active ? UI_ACCENT : UI_MUTED, 0);
     lv_obj_set_style_text_letter_space(label, 1, 0);
     lv_label_set_text(label, name);
-    lv_obj_set_pos(label, UI_PAD, 17);
+    lv_obj_set_pos(label, UI_PAD, UI_PAD_TOP);
 
     lv_obj_t *icon = ui_icon_create(c->card, icon_for(id), 14, UI_ACCENT);
-    lv_obj_set_pos(icon, UI_CARD_W - UI_PAD - 14, 16);
+    lv_obj_set_pos(icon, UI_CARD_W - UI_PAD - 14, UI_PAD_TOP - 1);
     lv_obj_set_style_opa(icon, LV_OPA_70, 0);
 
-    c->value = lv_label_create(c->card);
+    /* Value and unit share a flex row: LVGL lays the unit out once the value's
+       width is known. lv_obj_align_to() measures the label before its text has
+       been laid out, which parked the unit on top of the last digit. */
+    lv_obj_t *value_row = lv_obj_create(c->card);
+    lv_obj_remove_style_all(value_row);
+    lv_obj_set_size(value_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_pos(value_row, UI_PAD,
+                   UI_CARD_H - UI_PAD_BOTTOM - lv_font_get_line_height(&lv_font_montserrat_36));
+    lv_obj_set_style_pad_all(value_row, 0, 0);
+    lv_obj_set_style_pad_column(value_row, UI_VALUE_GAP, 0);
+    lv_obj_set_style_bg_opa(value_row, LV_OPA_TRANSP, 0);
+    lv_obj_set_flex_flow(value_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(value_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    lv_obj_set_scrollable(value_row, false);
+    lv_obj_set_clickable(value_row, false); /* the card owns the tap */
+
+    c->value = lv_label_create(value_row);
     lv_obj_set_style_text_font(c->value, &lv_font_montserrat_36, 0);
     lv_obj_set_style_text_color(c->value, UI_TEXT, 0);
     lv_obj_set_style_text_letter_space(c->value, -1, 0);
     lv_label_set_text(c->value, "--");
-    const int value_h = lv_font_get_line_height(&lv_font_montserrat_36);
-    lv_obj_set_pos(c->value, UI_PAD, UI_CARD_H - UI_PAD - value_h);
 
-    c->unit = lv_label_create(c->card);
+    c->unit = lv_label_create(value_row);
     lv_obj_set_style_text_font(c->unit, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(c->unit, UI_MUTED, 0);
     lv_label_set_text(c->unit, monitor_metric_unit(id));
-    lv_obj_align_to(c->unit, c->value, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -5);
+    /* Bottom-aligned boxes, not baselines: lift the small face onto the big
+       one's baseline. */
+    lv_obj_set_style_translate_y(c->unit, -5, 0);
 }
 
 /* ------------------------------------------------------------------------- */

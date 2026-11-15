@@ -7,6 +7,8 @@
 #include "bsp_display.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "diag";
 
@@ -80,15 +82,28 @@ void diag_dump_fb_thumbnail(int cols, int rows)
     }
 
     const size_t total = (size_t)cols * rows * 3;
+    /* One log line printed by another task in the middle of a base64 line costs
+       that chunk, and every pixel after it shifts. Silence the log for the
+       duration; the dump restores it afterwards. */
+    esp_log_level_set("*", ESP_LOG_NONE);
     printf("THUMB-BEGIN %d %d\n", cols, rows);
     char line[CHUNK_BYTES * 4 / 3 + 8];
+    int printed = 0;
     for (size_t off = 0; off < total; off += CHUNK_BYTES) {
         const size_t len = (total - off < CHUNK_BYTES) ? (total - off) : CHUNK_BYTES;
         b64_encode(rgb + off, len, line + 6);
         memcpy(line, "THUMB ", 6);
         printf("%s\n", line);
+        /* The USB-Serial-JTAG peripheral drops output when the host does not
+           drain fast enough, and one dropped line shifts every pixel after it.
+           One tick per 24 lines (~8 KB/s) keeps the whole frame intact. */
+        if (++printed % 24 == 0) {
+            fflush(stdout);
+            vTaskDelay(1);
+        }
     }
     printf("THUMB-END\n");
     fflush(stdout);
+    esp_log_level_set("*", ESP_LOG_INFO);
     heap_caps_free(rgb);
 }

@@ -14,14 +14,16 @@ LVGL 9.
 
 ## What it does
 
-- Six live cards on a 800×480 dashboard: **SoC temperature**, **free internal
-  heap**, **free PSRAM**, **Wi-Fi RSSI**, **uptime** and **weather** for Herzliya
-  (big temperature, drawn condition icon, today's high/low, humidity and wind).
-- Header shows the UTC clock (SNTP), the link address and RSSI; the status dot
-  turns red when there is no link.
+- Two tabs on the 800×480 panel. **Dashboard** carries six live cards — SoC
+  temperature, free internal heap, free PSRAM, Wi-Fi RSSI, uptime and the
+  Herzliya weather — and **Devices** lists the Home Assistant entities that are
+  doing something right now: switches on, covers open, a player playing.
+- Header: the local clock, the link address and RSSI behind a pulsing status
+  dot that turns red when there is no link.
 - Tap any metric card for the last 60 samples as a line chart with min/avg/max;
   tap the weather card for the next 24 hours of temperature.
-- Works offline: with no Wi-Fi credentials it runs as a local instrument panel.
+- Works offline: with no Wi-Fi credentials it runs as a local instrument panel,
+  and without a Home Assistant token the devices tab says so and stays empty.
 
 ## Hardware facts
 
@@ -134,7 +136,32 @@ the next period, because the first attempt usually runs before Wi-Fi has an
 address.
 
 The card draws its own icon from LVGL primitives (sun, cloud, rain, snow, bolt) and
-colours it from the WMO code, so there are no image assets to flash.
+colours it from the WMO code, so there are no image assets to flash. The card
+shows the temperature and a single line of condition · humidity · wind; today's
+high/low is on the detail view.
+
+## Home Assistant
+
+The devices tab polls `<url>/api/states` every 30 s with a long-lived token and
+keeps only what is active: `switch`/`light`/`fan` on, a cover not closed, a media
+player playing or paused, a lock unlocked, a vacuum cleaning, or a binary sensor
+reading `on`. Everything unavailable, unknown or idle is dropped, and so is the
+housekeeping domains (`sun`, `update`, `person`, `button`, …). Rows are ranked
+loads → openings → media → climate → sensors, then by name.
+
+The body (tens of KB, and growing with every integration) and the cJSON nodes
+live in PSRAM, so internal RAM keeps its ~27 KiB for Wi-Fi and LVGL. The list is
+rebuilt only when the active set changes; the age line updates in place.
+
+| Setting | Default |
+|---|---|
+| `MONITOR_HA_URL` | empty — e.g. `http://homeassistant.local:8123` |
+| `MONITOR_HA_TOKEN` | empty — *Profile → Security → Long-lived access tokens* |
+| `MONITOR_HA_PERIOD_S` | `30` |
+
+The token is a bearer credential for the whole instance: set it in `sdkconfig`
+(or `menuconfig`) on the machine that flashes the board, and keep it out of
+shared copies of that file.
 
 | Setting | Default |
 |---|---|
@@ -158,6 +185,8 @@ make menuconfig     # Monitor dashboard ->
 - `MONITOR_REMOTE_KEY` — the numeric field to show (searched at the top level
   and one level deep, so `{"host":{"cpu":12.3}}` works with key `cpu`).
 - `MONITOR_REMOTE_PERIOD_S` — poll interval, default 5 s.
+- `MONITOR_HA_URL` / `MONITOR_HA_TOKEN` / `MONITOR_HA_PERIOD_S` — the devices
+  tab; empty URL or token leaves it showing "Home Assistant offline".
 
 ## Layout
 
@@ -171,9 +200,15 @@ main/
 │   └── bsp_display.[ch]   RGB panel, GT911, LVGL adapter, backlight
 ├── net/
 │   ├── monitor_wifi.[ch]  station mode + reconnect + SNTP
-│   └── monitor_remote.[ch] optional HTTP JSON poller
+│   ├── monitor_remote.[ch] optional HTTP JSON poller
+│   ├── weather.[ch]       Open-Meteo forecast for the weather card
+│   └── ha_client.[ch]     Home Assistant active-devices feed
 └── ui/
-    └── ui_dashboard.[ch]  cards, header, detail chart
+    ├── ui_theme.h         palette and layout, one source for all three views
+    ├── ui_icons.[ch]      card glyphs drawn from LVGL primitives
+    ├── ui_dashboard.[ch]  header, tabs, cards, detail chart
+    ├── ui_weather.[ch]    weather card and its 24 h detail
+    └── ui_devices.[ch]    active-devices list
 ```
 
 Rendering goes through `espressif/esp_lvgl_adapter` in triple-partial tearing
@@ -185,6 +220,16 @@ snapshot inside its own timer callback.
 
 - **CH422G is write-only.** There is no readback of the output latch, so the
   driver keeps a shadow copy; writing a raw value clobbers the backlight.
+- **Internal RAM is the tight budget, PSRAM is not.** After Wi-Fi+LVGL the board
+  has ~30 KiB internal and 13 MB PSRAM. LVGL's allocator is therefore routed to
+  PSRAM (`ui/lv_mem_psram.c`, `LV_USE_CUSTOM_MALLOC`): with the default C-library
+  allocator a redesigned screen's hundred widgets land in internal RAM and the
+  weather poll and the HTTP/OTA task fail to start (`ESP_ERR_HTTPD_TASK`).
+  `log_heap()` prints both pools after each bring-up step.
+- **Nothing may take a mutex that a module has not created yet.** The UI's 500 ms
+  timer starts before `weather_start()` / `ha_start()`, so `weather_lock()` and
+  `ha_lock()` tolerate a NULL handle; without that the first repaint asserts in
+  `xQueueSemaphoreTake` and reboot-loops the board.
 - **The GT911 reset is not a plain GPIO.** It needs EXIO1 plus a GPIO4 pulse in
   a specific order; `bsp_display.c` reproduces the vendor sequence.
 - **No LCD reset pin and no DISP GPIO.** Both are on the expander, which is why

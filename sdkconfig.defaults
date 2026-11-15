@@ -59,7 +59,10 @@ CONFIG_FREERTOS_HZ=1000
 
 # --- LVGL ---------------------------------------------------------------------
 CONFIG_LV_OS_FREERTOS=y
-CONFIG_LV_USE_CLIB_MALLOC=y
+# LVGL keeps its widgets on its own heap. Put that heap in PSRAM: with the
+# C-library allocator ~100 widgets land in internal RAM and starve the Wi-Fi,
+# weather and HTTP tasks (internal free drops to ~20 KiB).
+CONFIG_LV_USE_CUSTOM_MALLOC=y
 CONFIG_LV_USE_CLIB_STRING=y
 CONFIG_LV_USE_CLIB_SPRINTF=y
 CONFIG_LV_MEMCPY_MEMSET_STD=y
