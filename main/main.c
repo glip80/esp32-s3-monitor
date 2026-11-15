@@ -142,26 +142,31 @@ void app_main(void)
             ESP_LOGW(TAG, "HTTP service unavailable; OTA is off");
         }
 #endif
-    }
-    log_heap("after display+ui");
-    monitor_remote_start();
-    weather_start();
-    log_heap("after weather");
 
-    /* Home Assistant last: it polls over the link the block above just brought
-       up, and its 192 KB body buffer is the largest optional allocation on the
-       heap. No token is a valid configuration, not an error. */
-    const esp_err_t ha_err = ha_start();
-    if (ha_err != ESP_OK && ha_err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGW(TAG, "Home Assistant feed off: %s", esp_err_to_name(ha_err));
-    }
+        /* Every client below speaks HTTP through lwIP, so none of them may run
+           before monitor_wifi_start() has brought esp_netif up. Without
+           credentials it returns early, the tcpip thread never exists, and the
+           first socket call asserts "Invalid mbox" and reboots the board. */
+        log_heap("after display+ui");
+        monitor_remote_start();
+        weather_start();
+        log_heap("after weather");
 
-    /* The Mac poller is optional in exactly the same way: no URL, no traffic.
-       Started last so its 4 KB stack comes out of what the services above left
-       on the internal heap. */
-    const esp_err_t mac_err = mac_poll_start();
-    if (mac_err != ESP_OK && mac_err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGW(TAG, "Mac metrics off: %s", esp_err_to_name(mac_err));
+        /* Home Assistant last: it polls over the link brought up above, and its
+           192 KB body buffer is the largest optional allocation on the heap. No
+           token is a valid configuration, not an error. */
+        const esp_err_t ha_err = ha_start();
+        if (ha_err != ESP_OK && ha_err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "Home Assistant feed off: %s", esp_err_to_name(ha_err));
+        }
+
+        /* The Mac poller is optional in exactly the same way: no URL, no
+           traffic. Started last so its 4 KB stack comes out of what the
+           services above left on the internal heap. */
+        const esp_err_t mac_err = mac_poll_start();
+        if (mac_err != ESP_OK && mac_err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "Mac metrics off: %s", esp_err_to_name(mac_err));
+        }
     }
 
     /* A freshly updated image boots as PENDING_VERIFY and has to be confirmed,

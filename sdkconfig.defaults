@@ -69,7 +69,9 @@ CONFIG_LV_MEMCPY_MEMSET_STD=y
 CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=y
 CONFIG_LV_DEF_REFR_PERIOD=15
 CONFIG_LV_OBJ_STYLE_CACHE=y
-CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
+# One software draw unit: two units spin inside critical sections on both
+# cores and freeze the RTOS tick (deadlock ~1 s after the first frame).
+CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 CONFIG_LV_COLOR_DEPTH_16=y
 
 # Widgets used by the dashboard.
