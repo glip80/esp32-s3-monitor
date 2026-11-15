@@ -68,10 +68,12 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *ev = (const wifi_event_sta_disconnected_t *)data;
         /* 201 = SSID not seen (5 GHz-only AP or out of range), 15 = wrong password,
-           205 = connection failed. */
+           202 = auth rejected, 205 = connection failed. Scan on the first failure
+           of any kind: the AP list says whether the band is there and what
+           security it asks for. */
         ESP_LOGW(TAG, "disconnected (reason %d), retrying in %d ms", ev->reason, WIFI_RETRY_DELAY_MS);
         static bool scanned;
-        if (ev->reason == WIFI_REASON_NO_AP_FOUND && !scanned) {
+        if (!scanned) {
             scanned = true;
             log_visible_aps();
         }

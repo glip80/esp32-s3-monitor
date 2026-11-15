@@ -28,6 +28,10 @@ LVGL 9.
   `v1.3.0 · ota_0 · ESP-IDF v5.5.6` on the right.
 - Tap any metric card for the last 60 samples as a line chart with min/avg/max;
   tap the weather card for the next 24 hours of temperature.
+- A third tab, **MAC**, is a btop-style view of the Mac this board sits next to:
+  per-core CPU with MHz, memory breakdown, GPU utilisation and temperatures,
+  network rates, disk use and the eight busiest processes. It keeps the tab
+  strip, so switching back to the dashboard is one tap.
 - Works offline: with no Wi-Fi credentials it runs as a local instrument panel,
   and without a Home Assistant token the devices tab says so and stays empty.
 
@@ -252,6 +256,58 @@ shared copies of that file.
 The feed is fetched over plain HTTP: the HTTPS handshake fails against this build's
 certificate bundle, and the payload is public with no credentials.
 
+## Mac metrics (MAC tab)
+
+The board has no host link — the USB socket is the output-only console — so the
+Mac publishes a JSON document over the LAN and the board polls it every
+`MONITOR_MACMON_PERIOD_S` seconds. The publisher is a small stdlib-only script,
+`tools/macmon/macmon.py`, which merges three cheap sources:
+
+| Field group | Source |
+|---|---|
+| CPU total + per core, GPU, MHz, CPU/GPU temperature, fan, watts | `macmon pipe` (sudo-less IOReport) |
+| memory breakdown, swap, uptime | `vm_stat`, `sysctl` |
+| network rates, disk use, process table | `netstat -ibn`, `statvfs`, `top` |
+
+Install it as a per-user login item (no sudo, survives reboots):
+
+```sh
+brew install macmon          # only needed for CPU/GPU/temperature fields
+make macmon-install          # copies the daemon to Application Support + LaunchAgent
+make macmon-status           # is it up, and on which URL
+make macmon-ip               # the address the board should poll
+```
+
+The endpoint has no authentication and listens on every interface, because the
+panel on the LAN is its only client; run it with `--host 127.0.0.1` if the
+network is not trusted.
+
+Then point the firmware at it and flash:
+
+```sh
+# sdkconfig / make menuconfig
+CONFIG_MONITOR_MACMON_URL="http://192.168.68.104:9100/metrics.json"
+```
+
+The panel is a cache, not a request: sampling runs on its own tick, so the
+board's poll never waits on `top`. When the Mac is asleep, off the network or
+the agent is stopped, the panel keeps the last sample greyed and the header dot
+turns red; the rest of the dashboard is unaffected, and the tab still opens.
+
+Switching: `DASHBOARD | DEVICES | MAC`. The MAC view takes the height that the
+dashboard's header and footer use, but the tab strip stays on screen: it moves
+to the top edge and is lifted above the panels, so any tab — including the way
+back — is one tap away. `MONITOR_UI_START_MAC` boots straight into it.
+
+The view draws itself in one `LV_EVENT_DRAW_MAIN` callback — bars, graphs and
+table rows are rects and lines. The graphs are btop's dotted fields: 2 px dots
+on a 3 px row pitch, merged into runs, with a brighter dotted edge along the
+curve; a polyline or a solid fill both read as a hairline or a block on a 7"
+panel. A widget per cell would cost 20+ KB of the
+~25 KB internal heap this board has free, and LVGL's bundled unscii fonts only
+cover ASCII 0x20–0x7F, so braille and box-drawing glyphs are not an option
+either.
+
 ## Home Assistant
 
 The devices tab polls `<url>/api/states` every 15 s with a long-lived token and
@@ -294,6 +350,11 @@ make menuconfig     # Monitor dashboard ->
 - `MONITOR_REMOTE_PERIOD_S` — poll interval, default 5 s.
 - `MONITOR_HA_URL` / `MONITOR_HA_TOKEN` / `MONITOR_HA_PERIOD_S` — the devices
   tab; empty URL or token leaves it showing "Home Assistant offline".
+- `MONITOR_MACMON_URL` — the `macmon.py` endpoint for the MAC tab, empty means
+  the tab stays empty.
+- `MONITOR_MACMON_PERIOD_S` — Mac poll interval, default 2 s.
+- `MONITOR_UI_START_MAC` — boot straight into the Mac view instead of the
+  dashboard; the tab strip switches either way.
 
 ## Versioning
 
@@ -308,6 +369,7 @@ prints it.
 main/
 ├── main.c                 app_main: NVS, metrics, display, UI, backlight, Wi-Fi
 ├── metrics.[ch]           sampler task + mutex-guarded snapshot and history
+├── mac_stats.[ch]         the Mac snapshot + CPU/rx/tx history rings
 ├── bsp/
 │   ├── board_config.h     every pin and timing, single source of truth
 │   ├── ch422g.[ch]        expander driver with a shadow latch
@@ -317,13 +379,16 @@ main/
 │   ├── monitor_remote.[ch] optional HTTP JSON poller
 │   ├── weather.[ch]       Open-Meteo poller for the weather card
 │   ├── ha_client.[ch]     Home Assistant states + service calls
-│   └── http_service.[ch]  dashboard page, /api/metrics, OTA upload
+│   ├── http_service.[ch]  dashboard page, /api/metrics, OTA upload
+│   └── mac_poll.[ch]      JSON poller for the MAC tab
 └── ui/
     ├── ui_theme.h         colours, margins and the 800x480 layout
     ├── ui_icons.[ch]      card and device glyphs, drawn from primitives
     ├── ui_dashboard.[ch]  header, tabs, cards, detail chart
     ├── ui_weather.[ch]    weather card and its 24 h detail
-    └── ui_devices.[ch]    active-device tiles and their actions
+    ├── ui_devices.[ch]    active-device tiles and their actions
+    ├── lv_mem_psram.c     LVGL allocator backed by PSRAM
+    └── ui_mac.[ch]        btop-style Mac view, drawn with draw primitives
 sim/                       host build: same UI, SDL window, fake data
 docs/                      OTA notes, EIM config, QEMU plan, baseline frames
 ```

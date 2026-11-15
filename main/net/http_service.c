@@ -9,8 +9,10 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "mac_stats.h"
 #include "metrics.h"
 
 static const char *TAG = "http";
@@ -62,7 +64,7 @@ static void reboot_task(void *arg)
 /* ------------------------------------------------------------------------- */
 static esp_err_t api_metrics_get(httpd_req_t *req)
 {
-    static char json[768];
+    static char json[1024];
     monitor_metrics_lock();
     const monitor_snapshot_t *s = monitor_metrics_snapshot();
 
@@ -80,6 +82,23 @@ static esp_err_t api_metrics_get(httpd_req_t *req)
     memcpy(remote_host, s->remote_host, sizeof(remote_host));
     remote_host[sizeof(remote_host) - 1] = '\0';
 
+    /* Mac side: copied out under its own lock so the response is built-free. */
+    mac_stats_lock();
+    const mac_snapshot_t *m = mac_stats_get();
+    const bool mac_valid = m->valid;
+    const uint32_t mac_stamp = m->stamp_ms;
+    const float mac_cpu = m->cpu_pct;
+    const float mac_gpu = m->gpu_pct;
+    const float mac_temp = m->cpu_temp_c;
+    const float mac_mem_used = m->mem.used_kb;
+    const float mac_mem_total = m->mem.total_kb;
+    const uint32_t mac_ok = m->poll_ok;
+    const uint32_t mac_fail = m->poll_fail;
+    mac_stats_unlock();
+
+    const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+    const uint32_t mac_age = mac_stamp ? (now_ms - mac_stamp) : 0;
+
     size_t off = 0;
     off = put(json, sizeof(json), off, "{\"version\":\"%s\"", version);
     off = put(json, sizeof(json), off, ",\"partition\":\"%s\"", running_label);
@@ -95,6 +114,15 @@ static esp_err_t api_metrics_get(httpd_req_t *req)
     off = put_metric(json, sizeof(json), off, "remote", s, METRIC_REMOTE, 4);
     off = put(json, sizeof(json), off, ",\"remote_host\":\"%s\"", remote_host);
     off = put(json, sizeof(json), off, ",\"remote_valid\":%s", remote_valid ? "true" : "false");
+    off = put(json, sizeof(json), off, ",\"mac_valid\":%s", mac_valid ? "true" : "false");
+    off = put(json, sizeof(json), off, ",\"mac_age_ms\":%u", (unsigned)mac_age);
+    off = put(json, sizeof(json), off, ",\"mac_cpu_pct\":%.1f", (double)mac_cpu);
+    off = put(json, sizeof(json), off, ",\"mac_gpu_pct\":%.1f", (double)mac_gpu);
+    off = put(json, sizeof(json), off, ",\"mac_cpu_temp_c\":%.1f", (double)mac_temp);
+    off = put(json, sizeof(json), off, ",\"mac_mem_used_kb\":%.0f", (double)mac_mem_used);
+    off = put(json, sizeof(json), off, ",\"mac_mem_total_kb\":%.0f", (double)mac_mem_total);
+    off = put(json, sizeof(json), off, ",\"mac_poll_ok\":%u,\"mac_poll_fail\":%u",
+              (unsigned)mac_ok, (unsigned)mac_fail);
     off = put(json, sizeof(json), off, "}");
 
     monitor_metrics_unlock();

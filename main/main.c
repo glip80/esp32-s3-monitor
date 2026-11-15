@@ -17,6 +17,8 @@
 #include "freertos/task.h"
 #include "ha_client.h"
 #include "http_service.h"
+#include "mac_poll.h"
+#include "mac_stats.h"
 #include "metrics.h"
 #include "monitor_remote.h"
 #include "monitor_wifi.h"
@@ -98,6 +100,8 @@ void app_main(void)
 
     /* Sampler first, so the first paint already has numbers. */
     ESP_ERROR_CHECK(monitor_metrics_start());
+    /* The Mac store must exist before the UI can draw its tab. */
+    ESP_ERROR_CHECK(mac_stats_init());
 
     static bsp_display_t disp;
     bool have_display = (bsp_display_init(&disp) == ESP_OK);
@@ -150,6 +154,14 @@ void app_main(void)
     const esp_err_t ha_err = ha_start();
     if (ha_err != ESP_OK && ha_err != ESP_ERR_INVALID_STATE) {
         ESP_LOGW(TAG, "Home Assistant feed off: %s", esp_err_to_name(ha_err));
+    }
+
+    /* The Mac poller is optional in exactly the same way: no URL, no traffic.
+       Started last so its 4 KB stack comes out of what the services above left
+       on the internal heap. */
+    const esp_err_t mac_err = mac_poll_start();
+    if (mac_err != ESP_OK && mac_err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "Mac metrics off: %s", esp_err_to_name(mac_err));
     }
 
     /* A freshly updated image boots as PENDING_VERIFY and has to be confirmed,
