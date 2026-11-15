@@ -215,7 +215,11 @@ int ai_sse_line(ai_sse_t *s, const char *line, size_t len)
 
     if (strstr(buf, "\"reasoning_content\"") != NULL) {
         s->saw_reasoning = true;
-        return 0;
+        /* Some servers put both fields in the delta at the reasoning->answer
+           transition; only skip the line when there is no content to keep. */
+        if (strstr(buf, "\"content\":\"") == NULL) {
+            return 0;
+        }
     }
 
     const char *finish = strstr(buf, "\"finish_reason\":");

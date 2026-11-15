@@ -2,11 +2,10 @@
  * HUD orb renderer: three rotating arcs, a sphere that follows the audio level,
  * corner brackets and an 18-band equalizer.
  *
- * Ten LVGL objects, no canvas and no per-frame redraw: the rings are `lv_arc`s
- * turned by `lv_anim`, the sphere is an `lv_obj` scaled by `transform_scale`,
- * and the equalizer is an `lv_chart` fed at 20 fps. That is far cheaper than
- * the kawaii widget's 37-61 KB of canvases, which is the trade: this renderer
- * carries emotion as colour and tempo instead of a face.
+ * A dozen LVGL objects, no canvas and no per-frame redraw: the rings are
+ * `lv_arc`s turned by `lv_anim`, the sphere is an `lv_obj` scaled by
+ * `transform_scale`, and the equalizer is an `lv_chart` fed at 20 fps. The
+ * emotion is carried by colour and tempo.
  */
 #include "ui_visual.h"
 
@@ -26,6 +25,10 @@ static lv_obj_t *s_label;
 static lv_obj_t *s_chart;
 static lv_chart_series_t *s_series;
 static lv_timer_t *s_tick;
+static lv_obj_t *s_rings[4];
+static uint32_t s_ring_period[4];
+static bool s_ring_rev[4];
+static int s_ring_count;
 static lv_color_t s_hue; /* set in ui_orb_create: lv_color_hex is not a constant expression */
 static bool s_active = true;
 
@@ -55,6 +58,12 @@ static lv_obj_t *make_ring(lv_obj_t *parent, int size, int width, lv_opa_t opa,
                            int start, int end, uint32_t period, bool reverse)
 {
     lv_obj_t *arc = lv_arc_create(parent);
+    if (s_ring_count < 4) {
+        s_rings[s_ring_count] = arc;
+        s_ring_period[s_ring_count] = period;
+        s_ring_rev[s_ring_count] = reverse;
+        s_ring_count++;
+    }
     lv_obj_set_size(arc, size, size);
     lv_obj_center(arc);
     lv_obj_set_clickable(arc, false);
@@ -102,7 +111,7 @@ static void bracket(lv_obj_t *parent, lv_align_t align, int dx, int dy)
 static void tick_cb(lv_timer_t *t)
 {
     (void)t;
-    if (s_chart == NULL) {
+    if (s_chart == NULL || s_series == NULL) {
         return;
     }
     float bands[AUDIO_SPECTRUM_BANDS];
@@ -228,13 +237,20 @@ void ui_orb_set_state(ai_state_t s)
 void ui_orb_set_active(bool on)
 {
     s_active = on;
-    if (s_tick == NULL) {
-        return;
+    if (s_tick != NULL) {
+        if (on) {
+            lv_timer_resume(s_tick);
+        } else {
+            lv_timer_pause(s_tick);
+        }
     }
-    if (on) {
-        lv_timer_resume(s_tick);
-    } else {
-        lv_timer_pause(s_tick);
+    /* The rings are `lv_anim`, not the timer: a hidden tab must stop them too. */
+    for (int i = 0; i < s_ring_count; i++) {
+        if (on) {
+            spin(s_rings[i], s_ring_period[i], s_ring_rev[i]);
+        } else {
+            lv_anim_delete(s_rings[i], rot_cb);
+        }
     }
 }
 
@@ -249,6 +265,8 @@ void ui_orb_set_level(float level)
     if (level > 1.0f) {
         level = 1.0f;
     }
-    lv_obj_set_style_transform_scale(s_sphere, 200 + (int32_t)(level * 160.0f), 0);
+    /* 256 = 1.0x: the sphere sits at its nominal size when silent and grows
+       with the voice; 200 would shrink it below nominal at rest. */
+    lv_obj_set_style_transform_scale(s_sphere, 256 + (int32_t)(level * 140.0f), 0);
     lv_obj_set_style_shadow_width(s_sphere, 8 + (int32_t)(level * 28.0f), 0);
 }

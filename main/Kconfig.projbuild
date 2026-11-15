@@ -123,7 +123,6 @@ config MONITOR_AI_TIMEOUT_S
         Must cover a cold model load, which was measured at 13-18 s: oMLX does
         not send response headers until the model is resident.
 
-
 config MONITOR_HTTP_ENABLE
     bool "Serve the dashboard page, /api/metrics and /update over HTTP"
     default y

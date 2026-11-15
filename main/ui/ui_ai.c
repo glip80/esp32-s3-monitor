@@ -42,7 +42,7 @@ static lv_obj_t *s_sheet;      /* input sheet overlay                     */
 static lv_obj_t *s_ta;
 static lv_obj_t *s_kb;
 
-static int s_last_count = -1;
+static uint32_t s_last_seq;
 static uint32_t s_last_rev;
 static ai_state_t s_last_state = (ai_state_t)-1;
 static ai_emotion_t s_last_emotion = AI_EMOTION_NONE;
@@ -138,6 +138,11 @@ static void ensure_stream_bubble(void)
     }
     s_stream_row = add_row(false);
     s_stream_lbl = add_bubble(s_stream_row, false, "");
+    /* An empty string measures 0 px, and a 0 px label wraps one glyph per line:
+       seed the bubble at the wrap width so the reply is visible as it streams. */
+    if (s_stream_lbl != NULL) {
+        lv_obj_set_width(s_stream_lbl, 380 - 2 * 13);
+    }
 }
 
 static void update_stream(const ai_view_t *v)
@@ -169,6 +174,10 @@ static void send_text(const char *text)
     }
     if (ai_chat_send(text) == ESP_OK) {
         s_sent_tick = lv_tick_get();
+    } else {
+        /* A second send while a turn runs means "stop": the page has no other
+           stop control, and ai_chat_cancel keeps the text that already arrived. */
+        ai_chat_cancel();
     }
 }
 
@@ -336,9 +345,9 @@ static void on_tick(lv_timer_t *t)
     const ai_state_t state = v->state;
     const ai_emotion_t emotion = v->emotion;
 
-    if (count != s_last_count) {
+    if (v->transcript_seq != s_last_seq) {
         rebuild_transcript(v);
-        s_last_count = count;
+        s_last_seq = v->transcript_seq;
     }
     if (rev != s_last_rev) {
         update_stream(v);
@@ -356,6 +365,9 @@ static void on_tick(lv_timer_t *t)
     }
 
     if (state == AI_STATE_IDLE || state == AI_STATE_ERROR) {
+        if (s_stream_row != NULL) {
+            lv_obj_delete(s_stream_row); /* the transcript rebuild owns the rest */
+        }
         s_stream_row = NULL;
         s_stream_lbl = NULL;
     }

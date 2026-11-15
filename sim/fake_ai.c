@@ -50,6 +50,7 @@ static void push(bool from_user, const char *text)
     ai_message_t *m = &s_view.messages[s_view.count++];
     m->from_user = from_user;
     snprintf(m->text, sizeof(m->text), "%s", text);
+    s_view.transcript_seq++;
 }
 
 esp_err_t ai_chat_start(void)

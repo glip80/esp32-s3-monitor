@@ -155,6 +155,63 @@ static void case_empty_chunk(void)
     check("empty chunk", feed_content(&s, "") == 0 && s.len == 0, "");
 }
 
+static void case_cap(void)
+{
+    ai_sse_t s;
+    ai_sse_reset(&s);
+
+    for (int i = 0; i < 20; i++) {
+        feed_content(&s, "0123456789");
+    }
+    for (int i = 0; i < 20; i++) {
+        feed_content(&s, "abcdefghij");
+    }
+    check("cap: length", s.len == AI_TEXT_MAX - 1, "");
+    check("cap: terminated", s.text[s.len] == '\0', "");
+}
+
+static void case_long_line(void)
+{
+    static char line[1200];
+    memset(line, 'x', sizeof(line));
+    memcpy(line, "data: ", 6);
+
+    ai_sse_t s;
+    ai_sse_reset(&s);
+    check("long line: -1", ai_sse_line(&s, line, sizeof(line)) == -1, "");
+}
+
+static void case_escapes(void)
+{
+    ai_sse_t s;
+    ai_sse_reset(&s);
+
+    const char *line = "data: {\"choices\":[{\"delta\":{\"content\":\"a\\\"b\\nc\"}}]}";
+    ai_sse_line(&s, line, strlen(line));
+    check("escapes: quote", strstr(s.text, "a\"b") != NULL, s.text);
+    check("escapes: newline", strchr(s.text, '\n') != NULL, "");
+}
+
+static void case_tag_whitespace(void)
+{
+    ai_sse_t s;
+    ai_sse_reset(&s);
+
+    feed_content(&s, "   [happy] hi");
+    check("tag after spaces", s.emotion == AI_EMOTION_HAPPY, ai_emotion_name(s.emotion));
+    check("tag after spaces: text", strcmp(s.text, "hi") == 0, s.text);
+}
+
+static void case_long_bracket(void)
+{
+    ai_sse_t s;
+    ai_sse_reset(&s);
+
+    feed_content(&s, "[abcdefghijklmnopqrst] hi");
+    check("long bracket: neutral", s.emotion == AI_EMOTION_NEUTRAL, ai_emotion_name(s.emotion));
+    check("long bracket: kept", strncmp(s.text, "[abcdefghij", 11) == 0, s.text);
+}
+
 int main(int argc, char **argv)
 {
     /* Two streams captured from the real server: one chose [neutral] and one
@@ -171,6 +228,11 @@ int main(int argc, char **argv)
     case_malformed();
     case_done_and_framing();
     case_empty_chunk();
+    case_cap();
+    case_long_line();
+    case_escapes();
+    case_tag_whitespace();
+    case_long_bracket();
 
     if (s_failures != 0) {
         printf("ai-test: FAILED (%d)\n", s_failures);

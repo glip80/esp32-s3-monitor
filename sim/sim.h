@@ -27,6 +27,7 @@ typedef struct {
     int tap_x[4];           /*!< up to four synthetic taps, in order          */
     int tap_y[4];
     int taps;
+    int chats;              /*!< send this many prompts, 3.5 s apart        */
 } sim_opts_t;
 
 /* Monotonic milliseconds; the headless backend drives it by hand. */

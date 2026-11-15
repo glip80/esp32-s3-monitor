@@ -73,6 +73,7 @@ static void push_message(bool from_user, const char *text)
     ai_message_t *m = &v->messages[v->count++];
     m->from_user = from_user;
     snprintf(m->text, sizeof(m->text), "%s", text);
+    v->transcript_seq++;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -198,6 +199,10 @@ static void read_stream(esp_http_client_handle_t client, int64_t t0)
             break;
         }
     }
+    if (ll > 0) {
+        line[ll] = '\0';
+        ai_sse_line(&s_sse, line, ll);
+    }
     publish_stream();
 }
 
@@ -258,15 +263,15 @@ static void run_turn(const char *prompt)
     }
     cJSON_free(body);
 
-    esp_http_client_fetch_headers(client);
-    const int status = esp_http_client_get_status_code(client);
-
     if (sent < body_len) {
         esp_http_client_close(client);
         esp_http_client_cleanup(client);
         finish_turn(false, "write failed");
         return;
     }
+
+    esp_http_client_fetch_headers(client);
+    const int status = esp_http_client_get_status_code(client);
 
     if (status != 200) {
         char why[48];
@@ -391,9 +396,11 @@ esp_err_t ai_chat_start(void)
         return ESP_OK;
     }
 
-    s_lock = xSemaphoreCreateMutex();
     if (s_lock == NULL) {
-        return ESP_ERR_NO_MEM;
+        s_lock = xSemaphoreCreateMutex();
+        if (s_lock == NULL) {
+            return ESP_ERR_NO_MEM;
+        }
     }
 
     /* Allocated once: an empty URL or key returns early below and leaves the

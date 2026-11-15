@@ -41,6 +41,9 @@ typedef struct {
 
 typedef struct {
     uint32_t revision;             /* bumps on any change, for the UI   */
+    uint32_t transcript_seq;       /* bumps when a message is added: the
+                                      ring keeps `count` pinned at AI_RING,
+                                      so the UI cannot use it to notice  */
     ai_state_t state;
     ai_emotion_t emotion;          /* last resolved emotion             */
     char streaming[AI_TEXT_MAX];   /* partial reply while streaming     */

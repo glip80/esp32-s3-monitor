@@ -20,6 +20,7 @@
 #include "sim.h"
 #include "ui_dashboard.h"
 #include "ui_visual.h"
+#include "ai_chat.h"
 
 #define STEP_MS 100
 #define MIN_DISTINCT_COLORS 16
@@ -157,6 +158,17 @@ int sim_run_headless(const sim_opts_t *opts)
     for (int i = 0; i < opts->frames; i++) {
         /* One 100 ms step with the finger down, released on the next: enough for
            LVGL to deliver a click, short enough not to look like a long press. */
+        /* N prompts 3.5 s apart: the fake answers in 2.2 s, so each turn ends
+           before the next one starts. Used to prove the transcript keeps
+           updating after the 8-message ring saturates. */
+        if (opts->chats > 0 && i >= 10 && (i - 10) % 35 == 0) {
+            const int turn = (i - 10) / 35;
+            if (turn < opts->chats) {
+                char prompt[32];
+                snprintf(prompt, sizeof(prompt), "prompt %d", turn + 1);
+                ai_chat_send(prompt);
+            }
+        }
         if (tap) {
             /* Up to four taps, spread over the last two thirds of the run so
                each one lands after the previous screen has settled. */

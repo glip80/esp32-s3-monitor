@@ -72,5 +72,15 @@ if cmp -s "$tmp/ai.ppm" "$tmp/ai_chip.ppm"; then
     exit 1
 fi
 
+# Ring saturation: the transcript keeps 8 messages, so `count` stops changing
+# after four exchanges. A frame after five turns must still differ from one
+# after four -- that only holds if the page tracks a monotonic sequence.
+"$bin" --shot "$tmp/c4.ppm" --tab 2 --chats 4 --frames 200 >/dev/null
+"$bin" --shot "$tmp/c5.ppm" --tab 2 --chats 5 --frames 260 >/dev/null
+if cmp -s "$tmp/c4.ppm" "$tmp/c5.ppm"; then
+    echo "check: FAIL - the fifth reply did not reach the transcript (ring saturation)" >&2
+    exit 1
+fi
+
 echo "check: ok - deterministic frame, 4 distinct scenarios, weather tap, AI tab,"
-echo "           keyboard sheet, typed message, quick-prompt reply"
+echo "           keyboard sheet, typed message, quick-prompt reply, transcript past the ring"

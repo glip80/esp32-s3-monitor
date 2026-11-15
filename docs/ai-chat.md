@@ -14,7 +14,8 @@ HUD orb that takes the emotion of the reply. Nothing leaves the LAN.
   input method.
 - **Keyboard** — tapping `ASK SOMETHING...` opens a sheet with a real `lv_keyboard`
   (lower/upper/digits/symbols). `✓`, `Enter` and `SEND` all send; the keyboard icon, `X`
-  and `CANCEL` close. `SEND` is disabled on an empty draft.
+  and `CANCEL` close. An empty draft sends nothing, and sending again while a
+  reply streams stops it (the partial answer is kept).
 - **Orb** — three counter-rotating rings, a sphere and an 18-band equalizer. The reply's
   `[emotion]` tag picks the hue (cyan neutral/curious, green happy, blue sad, red angry,
   amber surprised, violet sleepy); `THINKING 7S` counts the wait of a cold model load and
