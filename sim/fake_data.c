@@ -111,11 +111,60 @@ int ha_active_count(void)
     return active;
 }
 
-/* The panel posts to Home Assistant; here the call is accepted and dropped. */
+/*
+ * The panel posts to Home Assistant and then re-reads the states, so a tile that
+ * says TURN OFF comes back OFF. Mirror that: apply the service to the fake store
+ * and the next refresh shows the new state instead of a tile that dims and
+ * returns unchanged.
+ */
 esp_err_t ha_call(const char *entity_id, const char *service)
 {
-    (void)entity_id;
-    (void)service;
+    if (entity_id == NULL || service == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    ha_lock();
+    for (int i = 0; i < s_device_count; i++) {
+        if (strcmp(s_devices[i].entity_id, entity_id) != 0) {
+            continue;
+        }
+
+        const char *state = NULL;
+        bool active = s_devices[i].active;
+        if (strcmp(service, "turn_on") == 0) {
+            state = "on";
+            active = true;
+        } else if (strcmp(service, "turn_off") == 0) {
+            state = "off";
+            active = false;
+        } else if (strcmp(service, "open_cover") == 0 || strcmp(service, "open") == 0) {
+            state = "open";
+            active = true;
+        } else if (strcmp(service, "close_cover") == 0 || strcmp(service, "close") == 0) {
+            state = "closed";
+            active = false;
+        } else if (strcmp(service, "media_play") == 0) {
+            state = "playing";
+            active = true;
+        } else if (strcmp(service, "media_pause") == 0) {
+            state = "paused";
+            active = false;
+        } else if (strcmp(service, "unlock") == 0) {
+            state = "unlocked";
+            active = true;
+        } else if (strcmp(service, "lock") == 0) {
+            state = "locked";
+            active = false;
+        }
+
+        if (state != NULL) {
+            snprintf(s_devices[i].state, sizeof(s_devices[i].state), "%s", state);
+            s_devices[i].active = active;
+            s_ha_age_s = 0; /* the panel re-reads the feed after a call */
+        }
+        break;
+    }
+    ha_unlock();
     return ESP_OK;
 }
 
