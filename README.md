@@ -128,6 +128,74 @@ under `/dev/cu.*` and `make ports` lists only the USB-JTAG port. Install it
 (`brew install --cask wch-ch34x-usb-serial-driver`) and replug. Until then, the
 USB-JTAG socket carries the console, which is why the secondary channel is kept.
 
+## Develop without flashing
+
+### Host simulator
+
+```sh
+make sim            # 800x480 window, mouse is a finger
+make sim-shot       # one deterministic frame -> sim/build/sim-shot.ppm
+```
+
+`sim/` compiles the real `main/ui/*.c` against the same LVGL 9.6 tree the
+firmware links (`managed_components/lvgl__lvgl`), with `sim/lv_conf.h` matching
+the panel's 16-bit color, montserrat 12–40 and flex/grid settings. Layout,
+styles, fonts, timers and the card → detail-chart path are the firmware's own
+code: only the RGB panel, the GT911 and the data sources are replaced.
+
+| Window key | Action |
+|---|---|
+| `q` / `Esc` | quit |
+| `0`–`3` | scenario: nominal, hot + starved heap, offline, busy house |
+| `w` | drop or restore the link |
+| `Space` | freeze the values to hold a frame |
+
+Headless options, useful in a script or a diff:
+
+```sh
+sim/build/sim --shot frame.ppm --frames 400 --preset 2
+sim/build/sim --shot chart.ppm --tap 675,330    # opens the weather detail view
+sips -s format png frame.ppm --out frame.png
+```
+
+What it cannot tell you: RGB panel timing and tearing, PSRAM bandwidth under
+bounce-buffer pressure, the CH422G/GT911 bring-up, and anything over Wi-Fi —
+`monitor_wifi`, `weather` and `ha_client` are stubbed by `sim/fake_data.c` with
+smooth deterministic values (`sim/include` holds the ESP-IDF stand-ins). Those
+still need the board, or QEMU.
+
+### When to use it
+
+Rule of thumb: a file under `main/ui/` belongs in the simulator; a file under
+`main/bsp/` or `main/net/` needs the board. The simulator is the faster loop
+(0.2 s per edit against 40–60 s for build + flash), but it is a UI loop, not a
+firmware loop.
+
+| You are changing | Use |
+|---|---|
+| Layout, palette, fonts, text, card or tab structure | `make sim` |
+| Card → detail view, tab switching, touch targets | `make sim` — the mouse is the GT911 |
+| Wiring another value into a card | `make sim`, then the board once to check the source |
+| A frame for a review, a PR or a before/after | `make sim-shot` — deterministic, no window |
+| Panel timings, tearing, backlight, CH422G latch, GT911 reset | board |
+| Heap or PSRAM pressure, task priority, adapter locking | board (QEMU once it is wired) |
+| Wi-Fi, SNTP, weather or Home Assistant polling, OTA | board |
+| Boot sequence, panic output, NVS | board (QEMU once it is wired) |
+
+If a change spans both columns, do the UI half in the simulator until the layout
+is settled, then flash once with the real data path. Do not use the simulator to
+judge memory: it renders on one thread with the C library allocator, so it can
+neither starve nor fragment the heap the way the panel does.
+
+### Whole-firmware QEMU
+
+Not wired up yet. Espressif's QEMU fork emulates an ESP32-S3 with octal PSRAM and
+a virtual 800x480 RGB565 framebuffer (`espressif/esp_lcd_qemu_rgb`, visible via
+`idf.py qemu --graphics monitor`), so the real firmware can run headless in CI.
+It has no Wi-Fi, no I2C and no touch input, so it needs a Kconfig-gated
+`bsp_display` path and a `MONITOR_SIM_QEMU` build; the plan is recorded in
+`docs/qemu.md`.
+
 ## Weather
 
 Open-Meteo, no API key. Defaults to Herzliya (32.1663 N, 34.8433 E, Asia/Jerusalem),
@@ -209,6 +277,8 @@ main/
     ├── ui_dashboard.[ch]  header, tabs, cards, detail chart
     ├── ui_weather.[ch]    weather card and its 24 h detail
     └── ui_devices.[ch]    active-devices list
+sim/                       host build: same UI, SDL window, fake data
+docs/                      OTA notes, EIM config, QEMU plan, baseline frames
 ```
 
 Rendering goes through `espressif/esp_lvgl_adapter` in triple-partial tearing
