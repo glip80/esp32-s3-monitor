@@ -72,6 +72,15 @@ const char *monitor_metric_name(metric_id_t id);
 /** @brief Unit suffix of a metric, may be empty. */
 const char *monitor_metric_unit(metric_id_t id);
 
+/**
+ * @brief Append the current sample to every ring and advance the head.
+ *
+ * Defined in metrics_view.c, which has no FreeRTOS dependency so the host
+ * simulator links the panel's ring walk instead of a copy. Call with the
+ * snapshot lock held.
+ */
+void monitor_metrics_store_sample(monitor_snapshot_t *snap);
+
 #ifdef __cplusplus
 }
 #endif

@@ -6,10 +6,13 @@
  *   ./build/sim --preset 2          start with the link down
  *   ./build/sim --shot frame.ppm    render 20 s of virtual time and exit
  */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
+#include "board_config.h"
 #include "fake_data.h"
 #include "lvgl.h"
 #include "sim.h"
@@ -31,6 +34,34 @@ static void usage(void)
            "window keys: q quit, 0-3 scenario, w toggle wifi, space freeze\n");
 }
 
+/* Integer argument, whole string, inside [lo, hi]; exit 2 rather than render
+   a nominal frame for a typo'd scenario. */
+static int parse_int(const char *text, const char *what, int lo, int hi)
+{
+    char *end = NULL;
+    errno = 0;
+    const long value = strtol(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0' || value < lo || value > hi) {
+        fprintf(stderr, "sim: %s wants an integer in [%d, %d], got '%s'\n", what, lo, hi, text);
+        exit(2);
+    }
+    return (int)value;
+}
+
+static void parse_tap(const char *text, sim_opts_t *opts)
+{
+    int x = -1;
+    int y = -1;
+    if (sscanf(text, "%d,%d", &x, &y) != 2 ||
+        x < 0 || x >= BSP_LCD_H_RES || y < 0 || y >= BSP_LCD_V_RES) {
+        fprintf(stderr, "sim: --tap wants X,Y inside %dx%d, got '%s'\n",
+                BSP_LCD_H_RES, BSP_LCD_V_RES, text);
+        exit(2);
+    }
+    opts->tap_x = x;
+    opts->tap_y = y;
+}
+
 int main(int argc, char **argv)
 {
     sim_opts_t opts = {
@@ -47,14 +78,11 @@ int main(int argc, char **argv)
             opts.shot = true;
             opts.shot_path = argv[++i];
         } else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
-            opts.frames = atoi(argv[++i]);
+            opts.frames = parse_int(argv[++i], "--frames", 1, 100000);
         } else if (strcmp(argv[i], "--preset") == 0 && i + 1 < argc) {
-            opts.preset = atoi(argv[++i]);
+            opts.preset = parse_int(argv[++i], "--preset", 0, 4);
         } else if (strcmp(argv[i], "--tap") == 0 && i + 1 < argc) {
-            if (sscanf(argv[++i], "%d,%d", &opts.tap_x, &opts.tap_y) != 2) {
-                fprintf(stderr, "sim: --tap wants X,Y (e.g. 675,330)\n");
-                return 2;
-            }
+            parse_tap(argv[++i], &opts);
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             usage();
             return 0;
@@ -65,14 +93,16 @@ int main(int argc, char **argv)
         }
     }
 
-    lv_init();
-    lv_tick_set_cb(tick_cb);
-
-    /* The headless run drives a virtual clock; start it before the data stores
-       are seeded, or their epoch is the host's uptime and every value drifts. */
     if (opts.shot) {
+        /* The clock is frozen at SIM_EPOCH_S, so pin the zone too: localtime_r()
+           would otherwise read the host's TZ and the digits would move. */
+        setenv("TZ", "UTC0", 1);
+        tzset();
         sim_tick_start(1000u);
     }
+
+    lv_init();
+    lv_tick_set_cb(tick_cb);
 
     fake_data_init(sim_now_ms());
     fake_data_preset(opts.preset);

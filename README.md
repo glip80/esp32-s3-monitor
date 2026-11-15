@@ -31,10 +31,6 @@ LVGL 9.
   `v1.5.0 · ota_0 · ESP-IDF v5.5.6` on the right.
 - Tap any metric card for the last 60 samples as a line chart with min/avg/max;
   tap the weather card for the next 24 hours of temperature.
-- The fourth tab, **MAC**, is a btop-style view of the Mac this board sits next to:
-  per-core CPU with MHz, memory breakdown, GPU utilisation and temperatures,
-  network rates, disk use and the eight busiest processes. It keeps the tab
-  strip, so switching back to the dashboard is one tap.
 - Works offline: with no Wi-Fi credentials it runs as a local instrument panel,
   and without a Home Assistant token the devices tab says so and stays empty.
 
@@ -148,13 +144,16 @@ USB-JTAG socket carries the console, which is why the secondary channel is kept.
 ```sh
 make sim            # 800x480 window, mouse is a finger
 make sim-shot       # one deterministic frame -> sim/build/sim-shot.ppm
+make sim-check      # determinism, four scenarios, and the tap path
 ```
 
 `sim/` compiles the real `main/ui/*.c` against the same LVGL 9.6 tree the
 firmware links (`managed_components/lvgl__lvgl`), with `sim/lv_conf.h` matching
 the panel's 16-bit color, montserrat 12–40 and flex/grid settings. Layout,
 styles, fonts, timers and the card → detail-chart path are the firmware's own
-code: only the RGB panel, the GT911 and the data sources are replaced.
+code. Replaced: the RGB panel, the GT911, the data sources, the adapter lock,
+the clock and the project headers (`board_geometry.h` is shared, the rest are
+stand-ins in `sim/include`).
 
 | Window key | Action |
 |---|---|
@@ -163,11 +162,15 @@ code: only the RGB panel, the GT911 and the data sources are replaced.
 | `w` | drop or restore the link |
 | `Space` | freeze the values to hold a frame |
 
+The window keys cover scenarios 0–3; the headless build also accepts
+`--preset 4` — the cam dashboard is reachable but every camera is offline.
+
 Headless options, useful in a script or a diff:
 
 ```sh
 sim/build/sim --shot frame.ppm --frames 400 --preset 2
 sim/build/sim --shot chart.ppm --tap 675,330    # opens the weather detail view
+sim/build/sim --shot cams.ppm --preset 4        # cameras down, link up
 sips -s format png frame.ppm --out frame.png
 ```
 
@@ -181,8 +184,9 @@ still need the board, or QEMU.
 
 Rule of thumb: a file under `main/ui/` belongs in the simulator; a file under
 `main/bsp/` or `main/net/` needs the board. The simulator is the faster loop
-(0.2 s per edit against 40–60 s for build + flash), but it is a UI loop, not a
-firmware loop.
+(about 1.2 s per `.c` edit, ~30 s when `lv_conf.h` changes because every LVGL
+object reloads its config, against tens of seconds for build + flash), but it is
+a UI loop, not a firmware loop.
 
 | You are changing | Use |
 |---|---|
@@ -206,7 +210,7 @@ Not wired up yet. Espressif's QEMU fork emulates an ESP32-S3 with octal PSRAM an
 a virtual 800x480 RGB565 framebuffer (`espressif/esp_lcd_qemu_rgb`, visible via
 `idf.py qemu --graphics monitor`), so the real firmware can run headless in CI.
 It has no Wi-Fi, no I2C and no touch input, so it needs a Kconfig-gated
-`bsp_display` path and a `MONITOR_SIM_QEMU` build; the plan is recorded in
+`bsp_display` path and a `MONITOR_QEMU` build; the plan is recorded in
 `docs/qemu.md`.
 
 ## Weather
@@ -221,29 +225,6 @@ colours it from the WMO code, so there are no image assets to flash. The card
 shows the temperature and a single line of condition · humidity · wind; today's
 high/low is on the detail view.
 
-## Home Assistant
-
-The devices tab polls `<url>/api/states` every 30 s with a long-lived token and
-keeps only what is active: `switch`/`light`/`fan` on, a cover not closed, a media
-player playing or paused, a lock unlocked, a vacuum cleaning, or a binary sensor
-reading `on`. Everything unavailable, unknown or idle is dropped, and so is the
-housekeeping domains (`sun`, `update`, `person`, `button`, …). Rows are ranked
-loads → openings → media → climate → sensors, then by name.
-
-The body (tens of KB, and growing with every integration) and the cJSON nodes
-live in PSRAM, so internal RAM keeps its ~27 KiB for Wi-Fi and LVGL. The list is
-rebuilt only when the active set changes; the age line updates in place.
-
-| Setting | Default |
-|---|---|
-| `MONITOR_HA_URL` | empty — e.g. `http://homeassistant.local:8123` |
-| `MONITOR_HA_TOKEN` | empty — *Profile → Security → Long-lived access tokens* |
-| `MONITOR_HA_PERIOD_S` | `30` |
-
-The token is a bearer credential for the whole instance: set it in `sdkconfig`
-(or `menuconfig`) on the machine that flashes the board, and keep it out of
-shared copies of that file.
-
 | Setting | Default |
 |---|---|
 | `MONITOR_WEATHER_LAT` / `_LON` | `32.1663` / `34.8433` |
@@ -253,6 +234,68 @@ shared copies of that file.
 
 The feed is fetched over plain HTTP: the HTTPS handshake fails against this build's
 certificate bundle, and the payload is public with no credentials.
+
+## Home Assistant
+
+The devices tab polls `<url>/api/states` every `MONITOR_HA_PERIOD_S` seconds
+(30 by default) with a long-lived token and keeps every entity of a device
+domain: switch/light/fan (plus siren, humidifier and input_boolean), cover,
+climate/water_heater, media_player, lock, vacuum and binary_sensor. Each one
+carries an `active` flag (on, open, playing, unlocked, cleaning, or a sensor
+reading `on`); the grid sorts lit devices first, then idle ones, then the ones
+that stopped reporting, and inside a band by kind — loads, openings, media,
+climate, sensors, locks, vacuum — then by name. The status line reads
+`3 OF 7 ACTIVE / 4S AGO`. Taps call
+`<url>/api/services/<domain>/<service>` and the states are re-read immediately,
+so a tile that was switched off dims at once instead of at the next period.
+
+The `/api/states` body and its cJSON nodes live in PSRAM; the grid is rebuilt
+only when the device set changes, and the age line updates in place.
+
+| Setting | Default |
+|---|---|
+| `MONITOR_HA_URL` | empty — e.g. `http://homeassistant.local:8123` |
+| `MONITOR_HA_TOKEN` | empty — *Profile → Security → Long-lived access tokens* |
+| `MONITOR_HA_PERIOD_S` | `30` |
+
+`/api/states` does not carry `entity_category`, so housekeeping entities are
+dropped by id suffix (`_child_lock`, `_backlight`, `_update`, `_pre_release`,
+`_do_not_disturb`) before the rest is ranked. Only the first 32 survive into
+PSRAM.
+
+The token is a bearer credential for the whole instance: it belongs in
+`sdkconfig` (gitignored), never in `sdkconfig.defaults` or a shared copy.
+
+## Cameras
+
+The cameras tab is a wall of four 368×154 tiles, filled from the
+cam-dashboard service on the LAN rather than from the cameras directly: that
+service already owns the Dahua/Hikvision credentials and the RTSP paths. The
+board polls `<url>/api/overview` for names, online state and recording flags,
+then pulls one still per online camera from
+`<url>/api/frame?cam=<id>&w=368&h=154` and decodes it to RGB565 in PSRAM with
+`espressif/esp_new_jpeg`. Each tile gets a `LIVE`, `REC`, `WAIT` or `OFFLINE`
+badge over a dark caption strip; a camera that has never delivered a frame
+shows a camera glyph and `NO SIGNAL`, and a camera that was live but has gone
+away keeps its last frame dimmed.
+
+![Cameras tab in the host simulator](docs/cameras-tab.png)
+
+Stills are deliberate: four open MJPEG transcodes would cost the dashboard four
+ffmpeg processes on the camera feeds, and the panel cannot decode four 10 fps
+streams anyway. One request per camera per 15 s is about 110 KiB of PSRAM per
+camera (decoded) plus the JPEG body.
+
+| Setting | Default |
+|---|---|
+| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.68.104:8099` |
+| `MONITOR_CAM_USER` | empty — same as the dashboard `DASH_USER` |
+| `MONITOR_CAM_PASSWORD` | empty — same as `DASH_PASSWORD` |
+| `MONITOR_CAM_PERIOD_S` | `15` |
+
+The dashboard password sits in `sdkconfig` (gitignored) like the Home Assistant
+token. Up to six cameras are kept; the 2×2 grid shows the first four and scrolls
+when there are more.
 
 ## Mac metrics (MAC tab)
 
@@ -292,10 +335,10 @@ board's poll never waits on `top`. When the Mac is asleep, off the network or
 the agent is stopped, the panel keeps the last sample greyed and the header dot
 turns red; the rest of the dashboard is unaffected, and the tab still opens.
 
-Switching: `DASHBOARD | DEVICES | MAC`. The MAC view takes the height that the
-dashboard's header and footer use, but the tab strip stays on screen: it moves
-to the top edge and is lifted above the panels, so any tab — including the way
-back — is one tap away. `MONITOR_UI_START_MAC` boots straight into it.
+Switching: `DASHBOARD | DEVICES | CAMERAS | MAC`. The MAC view takes the height
+that the dashboard's header and footer use, but the tab strip stays on screen:
+it moves to the top edge and is lifted above the panels, so any tab — including
+the way back — is one tap away. `MONITOR_UI_START_MAC` boots straight into it.
 
 The view draws itself in one `LV_EVENT_DRAW_MAIN` callback — bars, graphs and
 table rows are rects and lines. The graphs are btop's dotted fields: 2 px dots
@@ -306,61 +349,7 @@ panel. A widget per cell would cost 20+ KB of the
 cover ASCII 0x20–0x7F, so braille and box-drawing glyphs are not an option
 either.
 
-## Home Assistant
-
-The devices tab polls `<url>/api/states` every 15 s with a long-lived token and
-keeps every entity of a device domain — switch, light, fan, cover, climate,
-media player, lock, vacuum and binary sensor. Each one carries an `active` flag
-(on, open, playing, unlocked, cleaning, or a sensor reading `on`); the grid
-sorts lit devices first, then idle ones, then the ones that stopped reporting,
-and the status line reads `3 OF 7 ACTIVE`. Taps call
-`<url>/api/services/<domain>/<service>` and the states are re-read immediately,
-so a device that was switched off leaves the grid at once instead of at the
-next period.
-
-| Setting | Default |
-|---|---|
-| `MONITOR_HA_URL` | `http://192.168.68.104:8123` |
-| `MONITOR_HA_TOKEN` | empty — *Profile → Security → Long-lived access tokens* |
-| `MONITOR_HA_PERIOD_S` | `15` |
-
-`/api/states` does not carry `entity_category`, so housekeeping entities are
-dropped by id suffix (`_child_lock`, `_backlight`, `_update`, `_pre_release`,
-`_do_not_disturb`) before the rest is ranked: loads, openings, media, climate,
-sensors, locks, vacuum. Only the first 32 survive into PSRAM.
-
-The token is a bearer credential for the whole instance: it belongs in
-`sdkconfig` (gitignored), never in `sdkconfig.defaults` or a shared copy.
-
-## Cameras
-
-The cameras tab is a wall of four 368×154 tiles, filled from the
-cam-dashboard service on the LAN rather than from the cameras directly: that
-service already owns the Dahua/Hikvision credentials and the RTSP paths. The board polls `<url>/api/overview` for names, online state and
-recording flags, then pulls one still per online camera from
-`<url>/api/frame?w=368&h=154` and decodes it to RGB565 in PSRAM with
-`espressif/esp_new_jpeg`. Each tile gets a `LIVE`, `REC`, `WAIT` or `OFFLINE`
-badge over a dark caption strip; a camera that has never delivered a frame
-shows a camera glyph and `NO SIGNAL`, and a camera that was live but has gone
-away keeps its last frame dimmed.
-
-![Cameras tab in the host simulator](docs/cameras-tab.png)
-
-Stills are deliberate: four open MJPEG transcodes would cost the dashboard four
-ffmpeg processes on the camera feeds, and the panel cannot decode four 10 fps
-streams anyway. One request per camera per 15 s is about 100 KB of PSRAM per
-camera (decoded) plus the JPEG body.
-
-| Setting | Default |
-|---|---|
-| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.68.104:8099` |
-| `MONITOR_CAM_USER` | empty — same as the dashboard `DASH_USER` |
-| `MONITOR_CAM_PASSWORD` | empty — same as `DASH_PASSWORD` |
-| `MONITOR_CAM_PERIOD_S` | `15` |
-
-The dashboard password sits in `sdkconfig` (gitignored) like the Home Assistant
-token. Up to six cameras are kept; the 2×2 grid shows the first four and scrolls
-when there are more.
+![MAC tab in the host simulator](docs/baseline/mac-view.png)
 
 ## Configure
 
@@ -377,7 +366,7 @@ make menuconfig     # Monitor dashboard ->
   and one level deep, so `{"host":{"cpu":12.3}}` works with key `cpu`).
 - `MONITOR_REMOTE_PERIOD_S` — poll interval, default 5 s.
 - `MONITOR_HA_URL` / `MONITOR_HA_TOKEN` / `MONITOR_HA_PERIOD_S` — the devices
-  tab; empty URL or token leaves it showing "Home Assistant offline".
+  tab; an empty URL or token leaves it showing `HOME ASSISTANT OFFLINE`.
 - `MONITOR_MACMON_URL` — the `macmon.py` endpoint for the MAC tab, empty means
   the tab stays empty.
 - `MONITOR_MACMON_PERIOD_S` — Mac poll interval, default 2 s.
@@ -399,16 +388,19 @@ prints it.
 ```
 main/
 ├── main.c                 app_main: NVS, metrics, display, UI, backlight, Wi-Fi
-├── metrics.[ch]           sampler task + mutex-guarded snapshot and history
+├── metrics.[ch]           sampler task + mutex-guarded snapshot
+├── metrics_view.c         pure readers: names, units, history ring (shared with sim/)
 ├── mac_stats.[ch]         the Mac snapshot + CPU/rx/tx history rings
 ├── bsp/
 │   ├── board_config.h     every pin and timing, single source of truth
+│   ├── board_geometry.h   panel size and history depth, shared with the simulator
 │   ├── ch422g.[ch]        expander driver with a shadow latch
 │   └── bsp_display.[ch]   RGB panel, GT911, LVGL adapter, backlight
 ├── net/
 │   ├── monitor_wifi.[ch]  station mode + reconnect + SNTP
 │   ├── monitor_remote.[ch] optional HTTP JSON poller
 │   ├── weather.[ch]       Open-Meteo poller for the weather card
+│   ├── weather_text.c     WMO code -> label text, shared with the simulator
 │   ├── ha_client.[ch]     Home Assistant states + service calls
 │   ├── cam_client.[ch]    cam-dashboard overview + JPEG stills
 │   ├── http_service.[ch]  dashboard page, /api/metrics, OTA upload
@@ -426,8 +418,8 @@ sim/                       host build: same UI, SDL window, fake data
 docs/                      OTA notes, EIM config, QEMU plan, baseline frames
 ```
 
-Rendering goes through `espressif/esp_lvgl_adapter` in triple-partial tearing
-mode with three 768 KB frame buffers in PSRAM. The network tasks never touch
+Rendering goes through `espressif/esp_lvgl_adapter` in `DOUBLE_FULL` tear-avoid
+mode with two 750 KiB frame buffers in PSRAM (`bsp_display.c`). The network tasks never touch
 LVGL: they publish into `metrics.c` under a mutex and the UI copies the
 snapshot inside its own timer callback.
 
@@ -476,10 +468,13 @@ I wifi: time synchronised: 2026-11-15 10:56:52 (TZ=UTC0)
 - Touch taps produce points and open the per-metric detail chart.
 - Wi-Fi joins the configured AP; SNTP sets the header clock.
 - Verified headlessly by dumping a framebuffer thumbnail over the console
-  (`CONFIG_MONITOR_FB_DUMP`): see `docs/baseline/base.v2.weather.png`, the reference
-  frame, and `skills/esp32-s3-touch-lcd-7c/scripts/decode_thumb.py` to decode a
-  fresh one. Compare hashes with `docs/baseline/base.v2.weather.sha256`; `base.v1.png`
-  is the pre-weather frame and `docs/baseline/README.md` explains both.
+  (`CONFIG_MONITOR_FB_DUMP`): `docs/baseline/base.v3.redesign.png` is the current
+  layout and `base.v2.weather.png` the earlier weather frame. Decode a fresh one
+  with `skills/esp32-s3-touch-lcd-7c/scripts/decode_thumb.py` and compare against
+  the matching `.sha256`; `docs/baseline/README.md` explains each.
+- The Cameras and MAC tabs render in the host simulator:
+  `docs/cameras-tab.png` is the four-tab cameras view and
+  `docs/baseline/mac-view.png` the MAC capture.
 
 Known limits:
 
@@ -487,7 +482,7 @@ Known limits:
   `make menuconfig` under *Monitor dashboard*. They are never written to
   `sdkconfig.defaults`.
 - The framebuffer dump holds the console for ~30 s and adds enough memory
-  pressure that `TRIPLE_PARTIAL` tear mode can fail to initialise; it is off by
+  pressure that `DOUBLE_FULL` tear mode can fail to initialise; it is off by
   default and only for bring-up.
 - `REMOTE` stays `--` until `CONFIG_MONITOR_REMOTE_URL` points at a JSON endpoint.
 - Time is UTC unless `CONFIG_MONITOR_TZ` is set to a POSIX zone such as `KST-9`.

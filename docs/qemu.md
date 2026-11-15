@@ -10,7 +10,7 @@ Espressif's QEMU fork (`esp-develop-9.2.2` and later) emulates an ESP32-S3 with:
 | Peripheral | State | Why it matters here |
 |---|---|---|
 | Virtual RGB framebuffer | yes | an 800x480 panel is what the dashboard drives |
-| Octal PSRAM | yes | the board is N32R16, and the UI keeps three 768 KB frame buffers in PSRAM |
+| Octal PSRAM | yes | the board is N32R16, and the UI keeps two 750 KiB frame buffers in PSRAM |
 | Wi-Fi / Bluetooth | no | weather and Home Assistant cards stay empty |
 | I2C | no | no CH422G expander, no GT911 touch |
 | GPIO matrix / IOMUX | no | the RGB pin map is inert; the virtual panel replaces it |
@@ -80,7 +80,7 @@ adapter locking, chart memory), not as the everyday loop.
 
 - Does `esp_lvgl_adapter` accept the virtual panel handle without the
   `esp_lcd_rgb_panel_*` calls it makes today (bounce buffers, restart-in-vsync)?
-- Is the emulated octal PSRAM fast enough for triple-partial rendering at
+- Is the emulated octal PSRAM fast enough for the DOUBLE_FULL tear-avoid mode at
   16 MHz pixel clock, or does the frame drop to a crawl and hide real behaviour?
 - `esp_lcd_qemu_rgb` supports RGB565 and ARGB8888 only; the board is RGB565, so
   that part is settled.

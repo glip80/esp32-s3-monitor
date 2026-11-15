@@ -3,20 +3,27 @@
  *
  * It creates a plain LVGL display over a heap frame buffer, runs the dashboard's
  * own refresh timer over N steps of 100 ms of virtual time so the charts fill,
- * then writes the buffer as a PPM (P6). `sips -s format png` or ImageMagick
- * converts it; the point is a deterministic frame for a diff or a review.
+ * then writes the buffer as a PPM (P6). With the clock frozen (platform.c) and
+ * the zone pinned to UTC (main.c), the same command produces the same bytes on
+ * any machine, so the frame can be a regression baseline.
  */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "board_config.h"
 #include "esp_err.h"
+#include "esp_log.h"
 #include "fake_data.h"
 #include "lvgl.h"
 #include "sim.h"
 #include "ui_dashboard.h"
 
 #define STEP_MS 100
+#define MIN_DISTINCT_COLORS 16
+
+static const char *TAG = "sim";
 
 static uint8_t *s_fb;
 static uint32_t s_w;
@@ -44,26 +51,60 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     data->state = s_touch.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
+/*
+ * A frame that failed to paint (display never attached, timer never ran, buffers
+ * mis-sized) is one flat colour. Count distinct RGB565 values so a broken run
+ * fails instead of writing a valid-looking file.
+ */
+static int frame_looks_drawn(void)
+{
+    const uint16_t *px = (const uint16_t *)s_fb;
+    bool seen[MIN_DISTINCT_COLORS * 64] = {false}; /* 1024 slots, cheap hash */
+    int distinct = 0;
+
+    for (uint32_t i = 0; i < s_w * s_h; i++) {
+        const uint32_t slot = (px[i] * 2654435761u) % (sizeof(seen) / sizeof(seen[0]));
+        if (!seen[slot]) {
+            seen[slot] = true;
+            if (++distinct >= MIN_DISTINCT_COLORS) {
+                return 0;
+            }
+        }
+    }
+
+    return -1;
+}
+
 static int write_ppm(const char *path)
 {
     FILE *f = fopen(path, "wb");
     if (f == NULL) {
-        perror(path);
+        ESP_LOGE(TAG, "%s: %s", path, strerror(errno));
         return -1;
     }
 
-    fprintf(f, "P6\n%u %u\n255\n", s_w, s_h);
+    bool ok = fprintf(f, "P6\n%u %u\n255\n", s_w, s_h) > 0;
     const uint16_t *px = (const uint16_t *)s_fb;
-    for (uint32_t i = 0; i < s_w * s_h; i++) {
+    for (uint32_t i = 0; ok && i < s_w * s_h; i++) {
         const uint8_t rgb[3] = {
             (uint8_t)(((px[i] >> 11) & 0x1Fu) * 255u / 31u),
             (uint8_t)(((px[i] >> 5) & 0x3Fu) * 255u / 63u),
             (uint8_t)((px[i] & 0x1Fu) * 255u / 31u),
         };
-        fwrite(rgb, 1, sizeof(rgb), f);
+        ok = fwrite(rgb, 1, sizeof(rgb), f) == sizeof(rgb);
     }
 
-    fclose(f);
+    /* fclose flushes: a full disk fails here and nowhere else. */
+    if (fclose(f) != 0) {
+        ok = false;
+    }
+
+    if (!ok) {
+        ESP_LOGE(TAG, "%s: short write, file is incomplete", path);
+        remove(path);
+        return -1;
+    }
+
     return 0;
 }
 
@@ -73,12 +114,16 @@ int sim_run_headless(const sim_opts_t *opts)
     s_h = BSP_LCD_V_RES;
     s_fb = malloc((size_t)s_w * s_h * 2u);
     if (s_fb == NULL) {
-        fprintf(stderr, "sim: out of memory for a %ux%u frame buffer\n", s_w, s_h);
+        ESP_LOGE(TAG, "out of memory for a %ux%u frame buffer", s_w, s_h);
         return 1;
     }
 
     lv_display_t *disp = lv_display_create((int32_t)s_w, (int32_t)s_h);
-    lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
+    if (disp == NULL) {
+        ESP_LOGE(TAG, "no display");
+        free(s_fb);
+        return 1;
+    }
     lv_display_set_buffers(disp, s_fb, NULL, s_w * s_h * 2u, LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(disp, flush_cb);
 
@@ -87,17 +132,22 @@ int sim_run_headless(const sim_opts_t *opts)
         s_touch.x = opts->tap_x;
         s_touch.y = opts->tap_y;
         lv_indev_t *indev = lv_indev_create();
+        if (indev == NULL) {
+            ESP_LOGE(TAG, "no indev for the synthetic tap");
+            return 1;
+        }
         lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
         lv_indev_set_read_cb(indev, touch_read_cb);
     }
 
     if (ui_dashboard_create() != ESP_OK) {
-        fprintf(stderr, "sim: ui_dashboard_create failed\n");
+        ESP_LOGE(TAG, "ui_dashboard_create failed");
         return 1;
     }
 
     for (int i = 0; i < opts->frames; i++) {
-        /* Press at half time, release two steps later: a tap LVGL can see. */
+        /* One 100 ms step with the finger down, released on the next: enough for
+           LVGL to deliver a click, short enough not to look like a long press. */
         if (tap) {
             s_touch.pressed = (i == opts->frames / 2);
         }
@@ -108,6 +158,12 @@ int sim_run_headless(const sim_opts_t *opts)
 
     /* One synchronous full redraw, so the last frame is complete, not partial. */
     lv_refr_now(disp);
+
+    if (frame_looks_drawn() != 0) {
+        ESP_LOGE(TAG, "frame is a flat colour: the display never painted");
+        free(s_fb);
+        return 3;
+    }
 
     const int rc = write_ppm(opts->shot_path);
     if (rc == 0) {

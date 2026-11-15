@@ -1,11 +1,15 @@
 /*
- * Synthetic data sources for the host simulator.
+ * Synthesised data sources for the host simulator.
  *
  * The UI reads three stores under their own locks: monitor_metrics_* from
  * metrics.c, weather_* from net/weather.c and ha_* from net/ha_client.c. Here
  * the same functions are defined against in-memory data, so main/ui links
- * without FreeRTOS, lwIP or any network. Values are smooth and deterministic --
- * no rand() -- so a `--shot` run reproduces pixel for pixel.
+ * without FreeRTOS, lwIP or any network.
+ *
+ * The pure readers -- metric names, units, the history ring -- are NOT copied
+ * here: they come from main/metrics_view.c, the same translation unit the panel
+ * links, so a change to the ring walk reaches both builds. Values are smooth and
+ * deterministic (no rand()), so a headless run reproduces pixel for pixel.
  */
 #include <math.h>
 #include <pthread.h>
@@ -17,11 +21,9 @@
 #include "cam_client.h"
 #include "ha_client.h"
 #include "metrics.h"
-#include "sdkconfig.h"
-#include "sim.h"
 #include "weather.h"
 
-#define FAKE_HA_MAX 6
+#define FAKE_HA_MAX 8
 #define FAKE_CAM_MAX 4
 
 static pthread_mutex_t s_metrics_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -33,6 +35,8 @@ static monitor_snapshot_t s_snapshot;
 static weather_data_t s_weather;
 static ha_device_t s_devices[FAKE_HA_MAX];
 static int s_device_count;
+static bool s_ha_online = true;
+static int s_ha_age_s = 4;
 static cam_info_t s_cam_infos[FAKE_CAM_MAX];
 static uint16_t *s_cam_frames[FAKE_CAM_MAX];
 static uint32_t s_cam_seq[FAKE_CAM_MAX];
@@ -65,64 +69,6 @@ const monitor_snapshot_t *monitor_metrics_snapshot(void)
     return &s_snapshot;
 }
 
-uint16_t monitor_metrics_history(metric_id_t id, float *out, uint16_t max)
-{
-    if (id >= METRIC_COUNT || out == NULL || max == 0) {
-        return 0;
-    }
-
-    uint16_t n = 0;
-    monitor_metrics_lock();
-    const uint16_t count = s_snapshot.history_count;
-    const uint16_t head = s_snapshot.history_head;
-    const uint16_t start = (count == MONITOR_HISTORY_LEN) ? head : 0;
-    for (uint16_t i = 0; i < count && n < max; i++) {
-        out[n++] = s_snapshot.history[id][(start + i) % MONITOR_HISTORY_LEN];
-    }
-    monitor_metrics_unlock();
-    return n;
-}
-
-void monitor_metrics_set_remote(float value, bool valid, const char *label)
-{
-    monitor_metrics_lock();
-    s_snapshot.now[METRIC_REMOTE] = value;
-    s_snapshot.valid[METRIC_REMOTE] = valid;
-    if (label != NULL) {
-        snprintf(s_snapshot.remote_host, sizeof(s_snapshot.remote_host), "%s", label);
-    }
-    monitor_metrics_unlock();
-}
-
-esp_err_t monitor_metrics_start(void)
-{
-    return ESP_OK; /* the simulator samples from its own tick */
-}
-
-const char *monitor_metric_name(metric_id_t id)
-{
-    switch (id) {
-    case METRIC_SOC_TEMP: return "SOC";
-    case METRIC_HEAP:     return "HEAP";
-    case METRIC_PSRAM:    return "PSRAM";
-    case METRIC_RSSI:     return "WIFI SIGNAL";
-    case METRIC_UPTIME:   return "UPTIME";
-    case METRIC_REMOTE:   return "REMOTE";
-    default:              return "?";
-    }
-}
-
-const char *monitor_metric_unit(metric_id_t id)
-{
-    switch (id) {
-    case METRIC_SOC_TEMP: return "\u00b0C";
-    case METRIC_HEAP:     return "KiB";
-    case METRIC_PSRAM:    return "KiB";
-    case METRIC_RSSI:     return "dBm";
-    default:              return "";
-    }
-}
-
 /* ------------------------------------------------------------------------- */
 /* Weather                                                                    */
 /* ------------------------------------------------------------------------- */
@@ -139,28 +85,6 @@ void weather_unlock(void)
 const weather_data_t *weather_get(void)
 {
     return &s_weather;
-}
-
-esp_err_t weather_start(void)
-{
-    return ESP_OK;
-}
-
-const char *weather_condition_text(int code)
-{
-    if (code == 0) return "Clear";
-    if (code == 1) return "Mainly clear";
-    if (code == 2) return "Partly cloudy";
-    if (code == 3) return "Overcast";
-    if (code == 45 || code == 48) return "Fog";
-    if (code >= 51 && code <= 57) return "Drizzle";
-    if (code >= 61 && code <= 67) return "Rain";
-    if (code >= 71 && code <= 77) return "Snow";
-    if (code >= 80 && code <= 82) return "Showers";
-    if (code == 85 || code == 86) return "Snow showers";
-    if (code == 95) return "Thunderstorm";
-    if (code >= 96 && code <= 99) return "Thunder + hail";
-    return "Unknown";
 }
 
 /* ------------------------------------------------------------------------- */
@@ -186,19 +110,52 @@ int ha_device_count(void)
     return s_device_count;
 }
 
+int ha_active_count(void)
+{
+    int active = 0;
+    for (int i = 0; i < s_device_count; i++) {
+        if (s_devices[i].active) {
+            active++;
+        }
+    }
+    return active;
+}
+
+/* The panel's service call lands on the fake store, so the next paint shows
+   the flipped tile instead of the poll re-reading an unchanged state. */
+esp_err_t ha_call(const char *entity_id, const char *service)
+{
+    if (entity_id == NULL || service == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (int i = 0; i < s_device_count; i++) {
+        ha_device_t *d = &s_devices[i];
+        if (strcmp(d->entity_id, entity_id) != 0) {
+            continue;
+        }
+        const bool off = strstr(service, "off") != NULL || strstr(service, "close") != NULL ||
+                         strstr(service, "stop") != NULL || strstr(service, "lock") != NULL;
+        const char *state = off ? "off" : "on";
+        if (d->kind == HA_KIND_COVER) {
+            state = off ? "closed" : "open";
+        } else if (d->kind == HA_KIND_MEDIA) {
+            state = off ? "idle" : "playing";
+        }
+        snprintf(d->state, sizeof(d->state), "%s", state);
+        d->active = !off;
+        return ESP_OK;
+    }
+    return ESP_ERR_NOT_FOUND;
+}
+
 int ha_age_s(void)
 {
-    return 4;
+    return s_ha_online ? s_ha_age_s : -1;
 }
 
 bool ha_online(void)
 {
-    return true;
-}
-
-esp_err_t ha_start(void)
-{
-    return ESP_OK;
+    return s_ha_online;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -347,51 +304,22 @@ esp_err_t cam_start(void)
 /* ------------------------------------------------------------------------- */
 /* Scenario                                                                   */
 /* ------------------------------------------------------------------------- */
-static void set_device(int i, const char *entity, const char *name, const char *state, ha_kind_t kind)
+static void set_device(int i, const char *entity, const char *name, const char *state,
+                       ha_kind_t kind, const char *device_class, bool active)
 {
     snprintf(s_devices[i].entity_id, sizeof(s_devices[i].entity_id), "%s", entity);
     snprintf(s_devices[i].name, sizeof(s_devices[i].name), "%s", name);
     snprintf(s_devices[i].state, sizeof(s_devices[i].state), "%s", state);
+    snprintf(s_devices[i].device_class, sizeof(s_devices[i].device_class), "%s", device_class);
+
+    /* Domain is the text before the dot: switch.boiler -> switch. */
+    const char *dot = strchr(entity, '.');
+    const size_t len = (dot != NULL) ? (size_t)(dot - entity) : strlen(entity);
+    snprintf(s_devices[i].domain, sizeof(s_devices[i].domain), "%.*s", (int)len, entity);
+
     s_devices[i].kind = kind;
+    s_devices[i].active = active;
     s_devices[i].available = true;
-    s_devices[i].active = (strcmp(state, "off") != 0 && strcmp(state, "closed") != 0 &&
-                           strcmp(state, "idle") != 0 && strcmp(state, "locked") != 0);
-}
-
-int ha_active_count(void)
-{
-    int n = 0;
-    for (int i = 0; i < s_device_count; i++) {
-        if (s_devices[i].active) {
-            n++;
-        }
-    }
-    return n;
-}
-
-esp_err_t ha_call(const char *entity_id, const char *service)
-{
-    if (entity_id == NULL || service == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    for (int i = 0; i < s_device_count; i++) {
-        ha_device_t *d = &s_devices[i];
-        if (strcmp(d->entity_id, entity_id) != 0) {
-            continue;
-        }
-        const bool off = strstr(service, "off") != NULL || strstr(service, "close") != NULL ||
-                         strstr(service, "stop") != NULL || strstr(service, "lock") != NULL;
-        const char *state = off ? "off" : "on";
-        if (d->kind == HA_KIND_COVER) {
-            state = off ? "closed" : "open";
-        } else if (d->kind == HA_KIND_MEDIA) {
-            state = off ? "idle" : "playing";
-        }
-        snprintf(d->state, sizeof(d->state), "%s", state);
-        d->active = !off;
-        return ESP_OK;
-    }
-    return ESP_ERR_NOT_FOUND;
 }
 
 void fake_data_init(uint32_t now_ms)
@@ -399,28 +327,17 @@ void fake_data_init(uint32_t now_ms)
     s_epoch_ms = now_ms;
     s_last_sample_ms = now_ms;
 
-    s_snapshot.wifi_connected = true;
     snprintf(s_snapshot.ip, sizeof(s_snapshot.ip), "192.168.1.42");
     snprintf(s_snapshot.remote_host, sizeof(s_snapshot.remote_host), "nas:9100");
 
-    weather_lock();
-    s_weather.valid = true;
-    s_weather.temp_c = 24.6f;
-    s_weather.tmax_c = 29.4f;
-    s_weather.tmin_c = 19.8f;
-    s_weather.humidity = 61;
-    s_weather.wind_kmh = 12.4f;
-    s_weather.code = 2;
-    s_weather.hourly_count = WEATHER_HOURS;
-    snprintf(s_weather.label, sizeof(s_weather.label), "%s", CONFIG_MONITOR_WEATHER_LABEL);
-    weather_unlock();
-
     ha_lock();
-    s_device_count = 4;
-    set_device(0, "switch.boiler", "Boiler", "on", HA_KIND_CLIMATE);
-    set_device(1, "light.desk", "Desk lamp", "on", HA_KIND_LOAD);
-    set_device(2, "cover.garage", "Garage door", "open", HA_KIND_COVER);
-    set_device(3, "media_player.tv", "Living room TV", "playing", HA_KIND_MEDIA);
+    /* Four doing something, two idle: the tab dims what is not active. */
+    set_device(0, "switch.boiler", "Boiler", "on", HA_KIND_CLIMATE, "switch", true);
+    set_device(1, "light.desk", "Desk lamp", "on", HA_KIND_LOAD, "light", true);
+    set_device(2, "cover.garage", "Garage door", "open", HA_KIND_COVER, "garage", true);
+    set_device(3, "media_player.tv", "Living room TV", "playing", HA_KIND_MEDIA, "tv", true);
+    set_device(4, "light.hall", "Hall light", "off", HA_KIND_LOAD, "light", false);
+    set_device(5, "sensor.porch", "Porch motion", "idle", HA_KIND_SENSOR, "motion", false);
     ha_unlock();
 
     static const char *cam_ids[FAKE_CAM_MAX] = {
@@ -432,8 +349,7 @@ void fake_data_init(uint32_t now_ms)
     cam_lock();
     for (int i = 0; i < FAKE_CAM_MAX; i++) {
         snprintf(s_cam_infos[i].id, sizeof(s_cam_infos[i].id), "%s", cam_ids[i]);
-        snprintf(s_cam_infos[i].name, sizeof(s_cam_infos[i].name), "%s",
-                 cam_names[i]);
+        snprintf(s_cam_infos[i].name, sizeof(s_cam_infos[i].name), "%s", cam_names[i]);
         s_cam_infos[i].online = true;
         s_cam_infos[i].recording = (i == 1); /* Back Garden is recording */
         s_cam_frames[i] = calloc(CAM_FRAME_BYTES, 1);
@@ -450,52 +366,55 @@ void fake_data_init(uint32_t now_ms)
 
 void fake_data_preset(int preset)
 {
+    ha_lock();
     switch (preset) {
-    case 1: /* hot afternoon, internal heap squeezed */
+    case 1: /* hot afternoon, internal heap squeezed; the house is calm */
         s_hot = true;
         s_busy = false;
+        s_wifi = true;
+        s_ha_online = true;
+        s_ha_age_s = 4;
         break;
-    case 2: /* link lost: RSSI and weather go stale */
+    case 2: /* link lost: RSSI, weather and the devices feed all go stale */
         s_hot = false;
         s_busy = false;
         s_wifi = false;
+        s_ha_online = false;
+        s_ha_age_s = -1;
         break;
     case 3: /* house doing things, weather turns */
         s_hot = false;
         s_busy = true;
         s_wifi = true;
-        break;
-    case 4: /* dashboard reachable, but every camera is down */
-        s_hot = false;
-        s_busy = false;
-        s_wifi = true;
+        s_ha_online = true;
+        s_ha_age_s = 2;
         break;
     default:
         s_hot = false;
         s_busy = false;
         s_wifi = true;
+        s_ha_online = true;
+        s_ha_age_s = 4;
         break;
     }
+    s_paused = false;
 
-    ha_lock();
-    s_device_count = s_busy ? FAKE_HA_MAX : 4;
+    s_device_count = s_busy ? FAKE_HA_MAX : 6;
     if (s_busy) {
-        set_device(4, "lock.front", "Front door", "unlocked", HA_KIND_LOCK);
-        set_device(5, "vacuum.robot", "Robot vacuum", "cleaning", HA_KIND_VACUUM);
+        set_device(6, "lock.front", "Front door", "unlocked", HA_KIND_LOCK, "lock", true);
+        set_device(7, "vacuum.robot", "Robot vacuum", "cleaning", HA_KIND_VACUUM, "vacuum", true);
     }
     ha_unlock();
 
     weather_lock();
+    s_weather.valid = s_wifi;
     s_weather.code = s_busy ? 61 : 2;
-    if (s_busy) {
-        s_weather.temp_c = 21.2f;
-        s_weather.humidity = 84;
-        s_weather.wind_kmh = 26.0f;
-    } else {
-        s_weather.temp_c = 24.6f;
-        s_weather.humidity = 61;
-        s_weather.wind_kmh = 12.4f;
-    }
+    s_weather.temp_c = s_busy ? 21.2f : 24.6f;
+    s_weather.tmax_c = s_busy ? 22.8f : 29.4f;
+    s_weather.tmin_c = s_busy ? 17.1f : 19.8f;
+    s_weather.humidity = s_busy ? 84 : 61;
+    s_weather.wind_kmh = s_busy ? 26.0f : 12.4f;
+    s_weather.hourly_count = WEATHER_HOURS;
     weather_unlock();
 
     cam_lock();
@@ -518,6 +437,18 @@ void fake_data_toggle_wifi(void)
     monitor_metrics_lock();
     s_snapshot.wifi_connected = s_wifi;
     monitor_metrics_unlock();
+
+    weather_lock();
+    s_weather.valid = s_wifi;
+    weather_unlock();
+
+    ha_lock();
+    s_ha_online = s_wifi;
+    ha_unlock();
+
+    cam_lock();
+    s_cam_dash = s_wifi;
+    cam_unlock();
 }
 
 void fake_data_toggle_pause(void)
@@ -528,6 +459,9 @@ void fake_data_toggle_pause(void)
 void fake_data_tick(uint32_t now_ms)
 {
     if (s_paused) {
+        /* Drop the elapsed interval instead of replaying it on resume, which
+           would fill every ring slot with one repeated sample. */
+        s_last_sample_ms = now_ms;
         return;
     }
 
@@ -553,23 +487,21 @@ void fake_data_tick(uint32_t now_ms)
     /* One history sample per simulated second, like the panel's sampler. */
     while (now_ms - s_last_sample_ms >= 1000u) {
         s_last_sample_ms += 1000u;
-        for (int id = 0; id < METRIC_COUNT; id++) {
-            s_snapshot.history[id][s_snapshot.history_head] = s_snapshot.now[id];
-        }
-        s_snapshot.history_head = (uint16_t)((s_snapshot.history_head + 1) % MONITOR_HISTORY_LEN);
-        if (s_snapshot.history_count < MONITOR_HISTORY_LEN) {
-            s_snapshot.history_count++;
-        }
+        monitor_metrics_store_sample(&s_snapshot);
     }
     monitor_metrics_unlock();
 
-    weather_lock();
-    s_weather.temp_c = (s_busy ? 21.2f : 24.6f) + 0.6f * sinf(t / 97.0f);
-    for (int i = 0; i < WEATHER_HOURS; i++) {
-        const float hour = (float)i;
-        s_weather.hourly[i] = 20.0f + 6.0f * sinf((hour - 6.0f) / 24.0f * 6.2831853f);
+    /* Offline means the last forecast stands: do not move it behind the UI's
+       back, or the "no data" branch can never be seen. */
+    if (s_weather.valid) {
+        weather_lock();
+        s_weather.temp_c = (s_busy ? 21.2f : 24.6f) + 0.6f * sinf(t / 97.0f);
+        for (int i = 0; i < WEATHER_HOURS; i++) {
+            const float hour = (float)i;
+            s_weather.hourly[i] = 20.0f + 6.0f * sinf((hour - 6.0f) / 24.0f * 6.2831853f);
+        }
+        weather_unlock();
     }
-    weather_unlock();
 
     cam_tick(now_ms);
 }
