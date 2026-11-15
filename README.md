@@ -164,6 +164,29 @@ bounce-buffer pressure, the CH422G/GT911 bring-up, and anything over Wi-Fi —
 smooth deterministic values (`sim/include` holds the ESP-IDF stand-ins). Those
 still need the board, or QEMU.
 
+### When to use it
+
+Rule of thumb: a file under `main/ui/` belongs in the simulator; a file under
+`main/bsp/` or `main/net/` needs the board. The simulator is the faster loop
+(0.2 s per edit against 40–60 s for build + flash), but it is a UI loop, not a
+firmware loop.
+
+| You are changing | Use |
+|---|---|
+| Layout, palette, fonts, text, card or tab structure | `make sim` |
+| Card → detail view, tab switching, touch targets | `make sim` — the mouse is the GT911 |
+| Wiring another value into a card | `make sim`, then the board once to check the source |
+| A frame for a review, a PR or a before/after | `make sim-shot` — deterministic, no window |
+| Panel timings, tearing, backlight, CH422G latch, GT911 reset | board |
+| Heap or PSRAM pressure, task priority, adapter locking | board (QEMU once it is wired) |
+| Wi-Fi, SNTP, weather or Home Assistant polling, OTA | board |
+| Boot sequence, panic output, NVS | board (QEMU once it is wired) |
+
+If a change spans both columns, do the UI half in the simulator until the layout
+is settled, then flash once with the real data path. Do not use the simulator to
+judge memory: it renders on one thread with the C library allocator, so it can
+neither starve nor fragment the heap the way the panel does.
+
 ### Whole-firmware QEMU
 
 Not wired up yet. Espressif's QEMU fork emulates an ESP32-S3 with octal PSRAM and
