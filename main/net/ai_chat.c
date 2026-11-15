@@ -21,6 +21,16 @@ static const char *TAG = "ai";
 #define AI_DEADLINE_US   ((int64_t)(CONFIG_MONITOR_AI_TIMEOUT_S + 30) * 1000 * 1000)
 #define AI_HISTORY_MSGS  6
 
+/* Longest a single read may block once the request is on the wire. The socket
+   timeout above still covers connect and the cold-load wait, but a read that can
+   block for a minute makes STOP feel broken: with a slice this short the loop
+   comes back often enough to notice the cancel flag. A slice that expires is not
+   a dead stream -- the model may simply be thinking -- so the loop waits again
+   until the turn deadline. Closing the socket from the UI task instead would
+   race the task that owns it, and lwIP does not promise a blocked reader
+   survives a close from elsewhere. */
+#define AI_POLL_MS       1000
+
 typedef struct {
     char base[160];
     char url[192];
@@ -130,6 +140,13 @@ static char *build_body(void)
 /* ------------------------------------------------------------------------- */
 /* Streaming                                                                 */
 /* ------------------------------------------------------------------------- */
+/* Why the stream stopped, so a cut reply is not presented as a finished one. */
+typedef enum {
+    STREAM_DONE = 0, /* [DONE], finish_reason, or a clean end of body */
+    STREAM_CUT,      /* the turn deadline ran out                     */
+    STREAM_FAIL,     /* the transport reported an error               */
+} stream_end_t;
+
 static void publish_stream(void)
 {
     ai_chat_lock();
@@ -177,7 +194,7 @@ static void finish_turn(bool ok, const char *why)
     ai_chat_unlock();
 }
 
-static void read_stream(esp_http_client_handle_t client, int64_t t0)
+static stream_end_t read_stream(esp_http_client_handle_t client, int64_t t0)
 {
     char line[AI_SSE_LINE_MAX];
     size_t ll = 0;
@@ -187,10 +204,20 @@ static void read_stream(esp_http_client_handle_t client, int64_t t0)
     bool dropped = false;
     bool warned_drop = false;
     const int64_t deadline = esp_timer_get_time() + AI_DEADLINE_US;
+    stream_end_t end = STREAM_CUT;
 
     while (!s_cancel && esp_timer_get_time() < deadline) {
         const int n = esp_http_client_read(client, buf, sizeof(buf));
+        if (n == -ESP_ERR_HTTP_EAGAIN) {
+            /* Nothing in this slice. The model may still be thinking, so the
+               turn is not over: the loop gets another look at the cancel flag
+               and at the deadline. */
+            continue;
+        }
         if (n <= 0) {
+            /* 0 is a clean end of body, so the reply is whole even if the
+               server never sent [DONE]; a negative value is a broken link. */
+            end = (n == 0) ? STREAM_DONE : STREAM_FAIL;
             break;
         }
         for (int i = 0; i < n; i++) {
@@ -228,15 +255,27 @@ static void read_stream(esp_http_client_handle_t client, int64_t t0)
             }
         }
         if (s_sse.done) {
+            end = STREAM_DONE;
             break;
         }
     }
-    if (ll > 0) {
+    if (ll > 0 && !dropped) {
         line[ll] = '\0';
         ai_sse_line(&s_sse, line, ll);
     }
     ai_sse_finish(&s_sse);
     publish_stream();
+    return end;
+}
+
+/* The panel must not present a cut-off sentence as a finished one. */
+static void mark_cut(void)
+{
+    static const char dots[] = " ...";
+    if (s_sse.len + sizeof(dots) - 1 < AI_TEXT_MAX) {
+        memcpy(&s_sse.text[s_sse.len], dots, sizeof(dots)); /* brings the NUL too */
+        s_sse.len += sizeof(dots) - 1;
+    }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -245,6 +284,11 @@ static void read_stream(esp_http_client_handle_t client, int64_t t0)
 static void run_turn(const char *prompt)
 {
     (void)prompt; /* the prompt is already in the ring */
+
+    /* Reset before anything can finish this turn: finish_cancelled() pushes
+       whatever the accumulator holds, and an early cancel would otherwise push
+       the previous reply a second time. */
+    ai_sse_reset(&s_sse);
 
     if (s_cancel) {
         finish_cancelled();
@@ -283,53 +327,66 @@ static void run_turn(const char *prompt)
     }
 
     const int64_t t0 = esp_timer_get_time();
-    esp_err_t err = esp_http_client_open(client, (int)body_len);
-    if (err != ESP_OK) {
-        esp_http_client_cleanup(client);
+    const int64_t deadline = t0 + AI_DEADLINE_US;
+    char why[48] = "";
+    bool answered = false;
+
+    if (esp_http_client_open(client, (int)body_len) != ESP_OK) {
+        snprintf(why, sizeof(why), "no connection");
+    } else {
+        size_t sent = 0;
+        while (sent < body_len) {
+            const int n = esp_http_client_write(client, body + sent, (int)(body_len - sent));
+            if (n <= 0) {
+                break;
+            }
+            sent += (size_t)n;
+        }
         cJSON_free(body);
-        finish_turn(false, "no connection");
-        return;
-    }
+        body = NULL;
 
-    size_t sent = 0;
-    while (sent < body_len) {
-        const int n = esp_http_client_write(client, body + sent, (int)(body_len - sent));
-        if (n <= 0) {
-            break;
-        }
-        sent += (size_t)n;
-    }
-    cJSON_free(body);
-
-    if (sent < body_len) {
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-        finish_turn(false, "write failed");
-        return;
-    }
-
-    esp_http_client_fetch_headers(client);
-    const int status = esp_http_client_get_status_code(client);
-
-    if (status != 200) {
-        char why[48];
-        if (status == 401 || status == 403) {
-            snprintf(why, sizeof(why), "key rejected (%d)", status);
-        } else if (status == 404) {
-            snprintf(why, sizeof(why), "no such model (%d)", status);
+        if (sent < body_len) {
+            snprintf(why, sizeof(why), "write failed");
         } else {
-            snprintf(why, sizeof(why), "HTTP %d", status);
+            /* Reads are sliced from here on; the long timeout already did its
+               job on the connect and the write. */
+            esp_http_client_set_timeout_ms(client, AI_POLL_MS);
+
+            /* A cold load keeps the headers back for 13-18 s, so they are
+               waited for in slices as well: one blocking call would swallow a
+               tap for the length of the socket timeout. */
+            while (esp_http_client_fetch_headers(client) == -ESP_ERR_HTTP_EAGAIN &&
+                   !s_cancel && esp_timer_get_time() < deadline) {
+            }
+
+            const int status = esp_http_client_get_status_code(client);
+            if (s_cancel) {
+                /* the cancel path below owns the outcome */
+            } else if (status == 401 || status == 403) {
+                snprintf(why, sizeof(why), "key rejected (%d)", status);
+            } else if (status == 404) {
+                snprintf(why, sizeof(why), "no such model (%d)", status);
+            } else if (status <= 0) {
+                /* headers never arrived: nothing listening, or a load that
+                   outlived the turn deadline */
+                snprintf(why, sizeof(why), "no answer");
+            } else if (status != 200) {
+                snprintf(why, sizeof(why), "HTTP %d", status);
+            } else {
+                answered = true;
+            }
         }
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-        ESP_LOGW(TAG, "turn failed: %s", why);
-        finish_turn(false, why);
-        return;
+    }
+    if (body != NULL) {
+        cJSON_free(body);
     }
 
-    ai_sse_reset(&s_sse);
-    read_stream(client, t0);
+    stream_end_t end = STREAM_FAIL;
+    if (answered) {
+        end = read_stream(client, t0);
+    }
 
+    /* One exit for the client, whatever happened above: closed exactly once. */
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
 
@@ -337,9 +394,18 @@ static void run_turn(const char *prompt)
         /* A cancelled turn keeps whatever text already arrived: the user tapped
            SEND to stop the model, not to lose the sentence on screen. */
         finish_cancelled();
+    } else if (!answered) {
+        ESP_LOGW(TAG, "turn failed: %s", why);
+        finish_turn(false, why);
     } else if (s_sse.len == 0) {
-        finish_turn(false, s_sse.saw_reasoning ? "model only reasoned" : "empty reply");
+        finish_turn(false, s_sse.saw_reasoning ? "model only reasoned"
+                                               : (end == STREAM_DONE ? "empty reply" : "no reply"));
     } else {
+        if (end != STREAM_DONE) {
+            mark_cut();
+            ESP_LOGW(TAG, "reply cut after %u chars (%s)", (unsigned)s_sse.len,
+                     end == STREAM_FAIL ? "transport error" : "deadline");
+        }
         ESP_LOGI(TAG, "reply %u chars, emotion %s", (unsigned)s_sse.len,
                  ai_emotion_name(s_sse.emotion));
         finish_turn(true, NULL);
@@ -378,6 +444,9 @@ static void ai_task(void *arg)
 /* ------------------------------------------------------------------------- */
 void ai_chat_cancel(void)
 {
+    /* The flag is enough: every blocking call in the turn is sliced by
+       AI_POLL_MS, so the task sees this within a second and unwinds on its own.
+       Closing the socket here would race the task that owns it. */
     s_cancel = true;
 }
 
