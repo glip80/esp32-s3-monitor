@@ -115,6 +115,14 @@ config MONITOR_AI_MAX_TOKENS
     range 16 400
     default 120
 
+config MONITOR_AI_SELFTEST
+    bool "Send one prompt 6 s after boot"
+    default n
+    help
+        Diagnostic. Exercises request -> stream -> emotion without a finger on
+        the panel, so the network path can be checked on a headless bring-up.
+        The reply is visible in the console as "reply N chars, emotion X".
+
 config MONITOR_AI_TIMEOUT_S
     int "Socket timeout (seconds)"
     range 10 180

@@ -380,6 +380,15 @@ esp_err_t ai_chat_send(const char *text)
     return ESP_OK;
 }
 
+#if CONFIG_MONITOR_AI_SELFTEST
+static void selftest_fire(void *arg)
+{
+    (void)arg;
+    ESP_LOGW(TAG, "selftest: sending one prompt");
+    ai_chat_send("How are you today?");
+}
+#endif
+
 static void *json_alloc(size_t size)
 {
     return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
@@ -459,5 +468,19 @@ esp_err_t ai_chat_start(void)
 
     s_started = true;
     ESP_LOGI(TAG, "%s model=%s", s_ctx.url, s_ctx.model);
+
+#if CONFIG_MONITOR_AI_SELFTEST
+    /* One prompt after the link is up, so a headless board proves the whole
+       path: request, stream, tag, emotion. The reply shows in the log. */
+    esp_timer_create_args_t args = {
+        .callback = selftest_fire,
+        .name = "ai_selftest",
+    };
+    esp_timer_handle_t timer = NULL;
+    if (esp_timer_create(&args, &timer) == ESP_OK) {
+        esp_timer_start_once(timer, 6000 * 1000);
+    }
+#endif
+
     return ESP_OK;
 }

@@ -101,6 +101,20 @@ make -C sim audio-test   # 512-point FFT -> 18 log bands, peaks at 3 / 10 / 16
 
 Both are pure C and link nothing — no LVGL, no IDF.
 
+## Headless bring-up
+
+`MONITOR_AI_SELFTEST` sends one prompt 6 s after boot, so a board with no finger on the
+panel can prove the whole path:
+
+```
+W (8023)  ai: selftest: sending one prompt
+I (20796) ai: first token 12770 ms
+I (20802) ai: reply 66 chars, emotion neutral
+```
+
+12.8 s is the cold model load; the 60 s socket timeout exists for exactly that. Leave the
+option off in a normal image.
+
 ## Limits
 
 - **Plain HTTP with a bearer key** on the LAN. Same trust model as the Home Assistant
