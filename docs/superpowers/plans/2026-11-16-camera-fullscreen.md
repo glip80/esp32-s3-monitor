@@ -137,7 +137,8 @@ Add the overlay functions:
   - camera name label: Montserrat 28, `UI_TEXT`, width `BSP_LCD_H_RES - 2 * UI_MARGIN - 128`, `LV_LABEL_LONG_DOT`, at `(UI_MARGIN, UI_MARGIN)`;
   - `s_detail_state` label: Montserrat 14, letter space 1, at `(UI_MARGIN, UI_MARGIN + 34)`;
   - BACK button: `lv_button_create`, 104x40, `LV_ALIGN_TOP_RIGHT` at `(-UI_MARGIN, UI_MARGIN)`, card fill, 1 px `UI_LINE` border, radius 12, shadow 0; a centred Montserrat 14 label `BACK`; event `on_back_clicked`;
-  - `s_detail_img = lv_image_create(s_detail)`, source `&s_tiles[index].dsc`, size `DETAIL_W` x `DETAIL_H`, `lv_image_set_inner_align(s_detail_img, LV_IMAGE_ALIGN_STRETCH)`, `LV_ALIGN_CENTER`, antialias on, radius 12, clip corner on, 1 px `UI_LINE` border;
+  - `s_detail_frame = lv_obj_create(s_detail)`: `DETAIL_W` x `DETAIL_H`, `LV_ALIGN_CENTER`, radius 16 (the wall tiles' radius), `clip_corner` on, 1 px `UI_LINE` border, pad 0, not scrollable;
+  - `s_detail_img` as a child of the frame: source `&s_tiles[index].dsc`, size `DETAIL_W - 2` x `DETAIL_H - 2` (inside the 1 px border), `lv_image_set_inner_align(s_detail_img, LV_IMAGE_ALIGN_STRETCH)`, `lv_obj_center()`, antialias on; no radius, clip or border on the image itself;
   - `s_detail_glyph = ui_icon_create(s_detail, UI_ICON_CAMERA, 64, UI_MUTED)` centred with a -10 px Y offset;
   - `s_detail_note` label: Montserrat 16, `UI_MUTED`, centred with a +48 px Y offset;
   - call `detail_sync()` once so the first painted frame has the right state.
