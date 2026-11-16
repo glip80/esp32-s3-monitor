@@ -197,6 +197,9 @@ static void open_detail(int index)
     lv_obj_set_style_bg_grad_dir(s_detail, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(s_detail, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(s_detail, false);
+    /* Absorb every tap that misses a child, so a press on the background can
+       never reach the wall or the tab strip underneath. */
+    lv_obj_set_clickable(s_detail, true);
 
     lv_obj_t *title = lv_label_create(s_detail);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_28, 0);
@@ -229,9 +232,10 @@ static void open_detail(int index)
     lv_obj_set_style_text_letter_space(back_label, 1, 0);
     lv_obj_center(back_label);
 
-    /* The frame, not the image, owns the rounded corners: clip_corner masks an
-       object's children, so the still is clipped by its parent the same way the
-       wall tiles are. The 1 px ring then survives on all four sides. */
+    /* The frame clips the picture to its rounded corners and draws nothing of
+       its own. The image is one pixel oversized on every side because
+       LV_IMAGE_ALIGN_STRETCH truncates the scale, which otherwise left a gap
+       against the right and bottom edges; the clip trims the overflow. */
     s_detail_frame = lv_obj_create(s_detail);
     lv_obj_remove_style_all(s_detail_frame);
     lv_obj_set_size(s_detail_frame, DETAIL_W, DETAIL_H);
@@ -240,15 +244,24 @@ static void open_detail(int index)
     lv_obj_set_scrollable(s_detail_frame, false);
     lv_obj_set_style_radius(s_detail_frame, 16, 0);
     lv_obj_set_style_clip_corner(s_detail_frame, true, 0);
-    lv_obj_set_style_border_width(s_detail_frame, 1, 0);
-    lv_obj_set_style_border_color(s_detail_frame, UI_LINE, 0);
 
     s_detail_img = lv_image_create(s_detail_frame);
     lv_image_set_src(s_detail_img, &t->dsc);
-    lv_obj_set_size(s_detail_img, DETAIL_W - 2, DETAIL_H - 2);
+    lv_obj_set_size(s_detail_img, DETAIL_W + 2, DETAIL_H + 2);
+    lv_obj_set_pos(s_detail_img, -1, -1);
     lv_image_set_inner_align(s_detail_img, LV_IMAGE_ALIGN_STRETCH);
-    lv_obj_center(s_detail_img);
     lv_image_set_antialias(s_detail_img, true);
+
+    /* Drawn after the picture, so the 1 px ring is uniform on all four sides
+       instead of being covered by the image. */
+    lv_obj_t *outline = lv_obj_create(s_detail);
+    lv_obj_remove_style_all(outline);
+    lv_obj_set_size(outline, DETAIL_W, DETAIL_H);
+    lv_obj_align(outline, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_radius(outline, 16, 0);
+    lv_obj_set_style_border_width(outline, 1, 0);
+    lv_obj_set_style_border_color(outline, UI_LINE, 0);
+    lv_obj_set_clickable(outline, false);
 
     s_detail_glyph = ui_icon_create(s_detail, UI_ICON_CAMERA, 64, UI_MUTED);
     lv_obj_align(s_detail_glyph, LV_ALIGN_CENTER, 0, -10);
