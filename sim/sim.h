@@ -26,7 +26,7 @@ typedef struct {
     int face;               /*!< force an emotion 0..6, -1 = none             */
     int tap_x[4];           /*!< up to four synthetic taps, in order          */
     int tap_y[4];
-    int taps;
+    int tap_count; /*!< synthetic taps, applied in order        */
     int chats;              /*!< send this many prompts, 3.5 s apart        */
     int crop_x, crop_y;     /*!< write only this rectangle; 0 w = whole frame */
     int crop_w, crop_h;

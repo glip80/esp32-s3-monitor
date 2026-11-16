@@ -211,7 +211,9 @@ esp_err_t bsp_display_init(bsp_display_t *out)
 
     esp_lv_adapter_config_t adapter_config = ESP_LV_ADAPTER_DEFAULT_CONFIG();
     adapter_config.task_stack_size = 12 * 1024;
-    adapter_config.stack_in_psram = true;
+    /* Keep the LVGL stack in internal RAM: a PSRAM-backed stack is unreadable
+       to the debugger and its saved context comes back as garbage on a halt. */
+    adapter_config.stack_in_psram = false;
     ESP_RETURN_ON_ERROR(esp_lv_adapter_init(&adapter_config), TAG, "adapter init");
 
     esp_lv_adapter_display_config_t disp_config = ESP_LV_ADAPTER_DISPLAY_RGB_DEFAULT_CONFIG(

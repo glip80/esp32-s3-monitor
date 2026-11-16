@@ -7,6 +7,7 @@
 
 #include "bsp_display.h"
 #include "cJSON.h"
+#include "cam_client.h"
 #include "diag.h"
 #include "esp_app_desc.h"
 #include "esp_lv_adapter.h"
@@ -19,6 +20,8 @@
 #include "ha_client.h"
 #include "ai_chat.h"
 #include "http_service.h"
+#include "mac_poll.h"
+#include "mac_stats.h"
 #include "metrics.h"
 #include "monitor_remote.h"
 #include "monitor_wifi.h"
@@ -128,6 +131,8 @@ void app_main(void)
 
     /* Sampler first, so the first paint already has numbers. */
     ESP_ERROR_CHECK(monitor_metrics_start());
+    /* The Mac store must exist before the UI can draw its tab. */
+    ESP_ERROR_CHECK(mac_stats_init());
 
     static bsp_display_t disp;
     bool have_display = (bsp_display_init(&disp) == ESP_OK);
@@ -168,18 +173,39 @@ void app_main(void)
             ESP_LOGW(TAG, "HTTP service unavailable; OTA is off");
         }
 #endif
-    }
-    log_heap("after display+ui");
-    monitor_remote_start();
-    weather_start();
-    log_heap("after weather");
 
-    /* Home Assistant last: it polls over the link the block above just brought
-       up, and its 192 KB body buffer is the largest optional allocation on the
-       heap. No token is a valid configuration, not an error. */
-    const esp_err_t ha_err = ha_start();
-    if (ha_err != ESP_OK && ha_err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGW(TAG, "Home Assistant feed off: %s", esp_err_to_name(ha_err));
+        /* Every client below speaks HTTP through lwIP, so none of them may run
+           before monitor_wifi_start() has brought esp_netif up. Without
+           credentials it returns early, the tcpip thread never exists, and the
+           first socket call asserts "Invalid mbox" and reboots the board. */
+        log_heap("after display+ui");
+        monitor_remote_start();
+        weather_start();
+        log_heap("after weather");
+
+        /* Home Assistant last: it polls over the link brought up above, and its
+           192 KB body buffer is the largest optional allocation on the heap. No
+           token is a valid configuration, not an error. */
+        const esp_err_t ha_err = ha_start();
+        if (ha_err != ESP_OK && ha_err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "Home Assistant feed off: %s", esp_err_to_name(ha_err));
+        }
+
+        /* The Mac poller is optional in exactly the same way: no URL, no
+           traffic. Started last so its 4 KB stack comes out of what the
+           services above left on the internal heap. */
+        const esp_err_t mac_err = mac_poll_start();
+        if (mac_err != ESP_OK && mac_err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "Mac metrics off: %s", esp_err_to_name(mac_err));
+        }
+
+        /* Camera stills are the largest PSRAM user (four decoded 368x154 frames
+           plus four copies for LVGL), so this starts after the smaller feeds.
+           It is an HTTP client too: same lwIP precondition as the rest. */
+        const esp_err_t cam_err = cam_start();
+        if (cam_err != ESP_OK && cam_err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "camera feed off: %s", esp_err_to_name(cam_err));
+        }
     }
 
     /* The AI tab last: it needs the link the block above brought up, and its

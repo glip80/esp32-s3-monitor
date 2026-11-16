@@ -133,6 +133,59 @@ config MONITOR_AI_TIMEOUT_S
         Must cover a cold model load, which was measured at 13-18 s: oMLX does
         not send response headers until the model is resident.
 
+choice MONITOR_UI_START_TAB
+    prompt "View shown at boot"
+    default MONITOR_UI_START_DASHBOARD
+    help
+        The MAC view is always reachable through the tab strip; this only
+        decides which one the panel shows after a reset.
+
+config MONITOR_UI_START_DASHBOARD
+    bool "Dashboard"
+
+config MONITOR_UI_START_MAC
+    bool "Mac metrics"
+
+endchoice
+
+config MONITOR_MACMON_URL
+    string "Mac metrics endpoint (tools/macmon/macmon.py)"
+    default ""
+    help
+        JSON endpoint served by macmon.py on the Mac, for example
+        http://192.168.1.10:9100/metrics.json . Leave empty to keep the MAC
+        tab empty: the rest of the dashboard is unaffected.
+
+config MONITOR_MACMON_PERIOD_S
+    int "Mac metrics poll period (seconds)"
+    range 1 30
+    default 2
+
+config MONITOR_CAM_URL
+    string "CAM dashboard base URL (empty = cameras tab stays empty)"
+    default ""
+    help
+        Base URL of the cam-dashboard service, for example
+        http://192.168.68.104:8099 . The cameras tab polls
+        <url>/api/overview and pulls one still per online camera from
+        <url>/api/frame. Leave empty to keep the cameras tab empty.
+
+config MONITOR_CAM_USER
+    string "CAM dashboard user (empty = anonymous)"
+    default ""
+
+config MONITOR_CAM_PASSWORD
+    string "CAM dashboard password"
+    default ""
+    help
+        The same DASH_USER / DASH_PASSWORD the dashboard's login uses. Keep it
+        in sdkconfig (gitignored), not in sdkconfig.defaults.
+
+config MONITOR_CAM_PERIOD_S
+    int "Camera poll period (seconds)"
+    range 5 300
+    default 15
+
 config MONITOR_HTTP_ENABLE
     bool "Serve the dashboard page, /api/metrics and /update over HTTP"
     default y

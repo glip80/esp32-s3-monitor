@@ -22,7 +22,7 @@ void ui_devices_refresh(void);
 int ui_devices_count(void);
 
 /**
- * @brief One-line status for the tab row: "6 ACTIVE · UPDATED 4S AGO",
+ * @brief One-line status for the tab row: "6 ACTIVE / 4S AGO",
  * "NOTHING IS ACTIVE" or "HOME ASSISTANT OFFLINE".
  */
 void ui_devices_status(char *out, size_t len);

@@ -1,7 +1,7 @@
 /*
- * Dashboard UI: a header strip, a two-tab body (six metric cards / active Home
- * Assistant devices) and a tap-through detail view with the last 60 samples of
- * whichever card was touched.
+ * Dashboard UI: a header strip, a four-tab body (six metric cards / active Home
+ * Assistant devices / camera wall / Mac view) and a tap-through detail view
+ * with the last 60 samples of whichever card was touched.
  */
 #include "ui_dashboard.h"
 
@@ -16,8 +16,10 @@
 #include "metrics.h"
 #include "monitor_version.h"
 #include "ui_ai.h"
+#include "ui_cameras.h"
 #include "ui_devices.h"
 #include "ui_icons.h"
+#include "ui_mac.h"
 #include "ui_theme.h"
 #include "ui_weather.h"
 
@@ -25,8 +27,10 @@ static const char *TAG = "ui";
 
 #define TAB_DASHBOARD 0
 #define TAB_DEVICES   1
-#define TAB_AI        2
-#define TAB_COUNT     3
+#define TAB_CAMERAS   2
+#define TAB_MAC       3
+#define TAB_AI        4
+#define TAB_COUNT     5
 #define TITLE_W       300
 
 typedef struct {
@@ -43,10 +47,14 @@ static lv_obj_t *s_dot;
 static lv_obj_t *s_footer_ip;
 static lv_obj_t *s_footer_ver;
 static lv_obj_t *s_hint;
+static lv_obj_t *s_chrome;   /* header + footer, hidden on the MAC tab */
+static lv_obj_t *s_tabs;     /* kept on screen, lifted above the MAC view */
+static int s_tab_index;
 static lv_obj_t *s_tab[TAB_COUNT];
 static lv_obj_t *s_tab_label[TAB_COUNT];
 static lv_obj_t *s_page[TAB_COUNT];
 static bool s_devices_tab;
+static bool s_cameras_tab;
 static bool s_ai_tab;
 
 /* Detail view */
@@ -400,21 +408,52 @@ static void build_header(lv_obj_t *scr)
 
 static void set_tab(int index)
 {
+    s_tab_index = index;
     s_devices_tab = (index == TAB_DEVICES);
+    s_cameras_tab = (index == TAB_CAMERAS);
     s_ai_tab = (index == TAB_AI);
+    const bool mac = (index == TAB_MAC);
+
     for (int i = 0; i < TAB_COUNT; i++) {
         const bool on = (i == index);
         lv_obj_set_style_bg_opa(s_tab[i], on ? LV_OPA_10 : LV_OPA_TRANSP, 0);
         lv_obj_set_style_text_color(s_tab_label[i], on ? UI_ACCENT : UI_MUTED, 0);
-        if (on) {
-            lv_obj_set_hidden(s_page[i], false);
-        } else {
-            lv_obj_set_hidden(s_page[i], true);
+        if (s_page[i] != NULL) {
+            lv_obj_set_hidden(s_page[i], !on);
         }
     }
+
+    /* The Mac view needs the height that header and footer take, so those two
+       step aside. The tab strip stays: it moves to the top edge and is lifted
+       above the full-screen panel object, which is created after it, so every
+       tab - including the way back - remains one tap away. */
+    if (s_chrome != NULL) {
+        lv_obj_set_hidden(s_chrome, mac);
+    }
+    if (s_tabs != NULL) {
+        for (int i = 0; i < TAB_COUNT; i++) {
+            lv_obj_set_y(s_tab[i], mac ? 4 : UI_TAB_Y);
+        }
+        if (mac) {
+            lv_obj_move_foreground(s_tabs);
+        }
+    }
+    ui_mac_set_visible(mac);
+    /* The AI page keeps its renderer idle unless it is the visible tab; the Mac
+       view covers everything, so it counts as hidden too. */
+    ui_ai_set_visible(!mac && s_ai_tab);
+
+    if (mac) {
+        close_detail();
+        lv_label_set_text(s_hint, "");
+        return;
+    }
+
     char hint[64];
     if (s_devices_tab) {
         ui_devices_status(hint, sizeof(hint));
+    } else if (s_cameras_tab) {
+        ui_cameras_status(hint, sizeof(hint));
     } else if (s_ai_tab) {
         ui_ai_status(hint, sizeof(hint));
     } else {
@@ -424,8 +463,9 @@ static void set_tab(int index)
 
     if (s_devices_tab) {
         ui_devices_refresh();
+    } else if (s_cameras_tab) {
+        ui_cameras_refresh();
     }
-    ui_ai_set_visible(s_ai_tab);
 }
 
 static void on_tab_clicked(lv_event_t *e)
@@ -435,7 +475,7 @@ static void on_tab_clicked(lv_event_t *e)
 
 static void build_tabs(lv_obj_t *scr)
 {
-    static const char *text[TAB_COUNT] = {"DASHBOARD", "DEVICES", "AI"};
+    static const char *text[TAB_COUNT] = {"DASHBOARD", "DEVICES", "CAMERAS", "MAC", "AI"};
 
     for (int i = 0; i < TAB_COUNT; i++) {
         s_tab[i] = lv_button_create(scr);
@@ -545,18 +585,36 @@ static void update_cards(const monitor_snapshot_t *s)
 static void on_refresh_timer(lv_timer_t *t)
 {
     (void)t;
-    monitor_metrics_lock();
-    const monitor_snapshot_t *s = monitor_metrics_snapshot();
-    update_header(s);
-    if (!s_devices_tab) {
-        update_cards(s);
+    if (s_tab_index != TAB_MAC) {
+        monitor_metrics_lock();
+        const monitor_snapshot_t *s = monitor_metrics_snapshot();
+        update_header(s);
+        if (s_tab_index == TAB_DASHBOARD) {
+            update_cards(s);
+        }
+        monitor_metrics_unlock();
     }
-    monitor_metrics_unlock();
+
+    if (s_tab_index == TAB_MAC) {
+        ui_mac_refresh();
+        if (s_detail != NULL) {
+            update_detail();
+        }
+        return;
+    }
 
     if (s_devices_tab) {
         ui_devices_refresh();
         char hint[64];
         ui_devices_status(hint, sizeof(hint));
+        const char *current = lv_label_get_text(s_hint);
+        if (current == NULL || strcmp(current, hint) != 0) {
+            lv_label_set_text(s_hint, hint);
+        }
+    } else if (s_cameras_tab) {
+        ui_cameras_refresh();
+        char hint[64];
+        ui_cameras_status(hint, sizeof(hint));
         const char *current = lv_label_get_text(s_hint);
         if (current == NULL || strcmp(current, hint) != 0) {
             lv_label_set_text(s_hint, hint);
@@ -602,8 +660,28 @@ static void build_screen(void)
     lv_obj_set_style_bg_grad_dir(scr, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
 
-    build_header(scr);
-    build_tabs(scr);
+    /* Header and footer live in one container so the Mac view can hide them
+       together; the tab strip gets its own, because it has to outlive the Mac
+       view and be raised above it. */
+    s_chrome = lv_obj_create(scr);
+    lv_obj_remove_style_all(s_chrome);
+    lv_obj_set_size(s_chrome, BSP_LCD_H_RES, BSP_LCD_V_RES);
+    lv_obj_set_pos(s_chrome, 0, 0);
+    lv_obj_set_style_bg_opa(s_chrome, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_pad_all(s_chrome, 0, 0);
+    lv_obj_set_scrollable(s_chrome, false);
+
+    s_tabs = lv_obj_create(scr);
+    lv_obj_remove_style_all(s_tabs);
+    lv_obj_set_size(s_tabs, BSP_LCD_H_RES, BSP_LCD_V_RES);
+    lv_obj_set_pos(s_tabs, 0, 0);
+    lv_obj_set_style_bg_opa(s_tabs, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_pad_all(s_tabs, 0, 0);
+    lv_obj_set_scrollable(s_tabs, false);
+    lv_obj_remove_flag(s_tabs, LV_OBJ_FLAG_CLICKABLE);
+
+    build_header(s_chrome);
+    build_tabs(s_tabs);
 
     s_page[TAB_DASHBOARD] = build_page(scr);
     for (int i = 0; i < METRIC_COUNT; i++) {
@@ -621,10 +699,19 @@ static void build_screen(void)
     }
 
     s_page[TAB_DEVICES] = ui_devices_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
+    s_page[TAB_CAMERAS] = ui_cameras_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
     s_page[TAB_AI] = ui_ai_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
 
-    build_footer(scr);
+    build_footer(s_chrome);
+
+    /* Created last so it covers the other pages; starts hidden. */
+    (void)ui_mac_create(scr);
+
+#if CONFIG_MONITOR_UI_START_MAC
+    set_tab(TAB_MAC);
+#else
     set_tab(TAB_DASHBOARD);
+#endif
 }
 
 #if CONFIG_MONITOR_UI_SELFTEST

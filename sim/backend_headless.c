@@ -140,7 +140,7 @@ int sim_run_headless(const sim_opts_t *opts)
     lv_display_set_buffers(disp, s_fb, NULL, s_w * s_h * 2u, LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(disp, flush_cb);
 
-    const bool tap = opts->taps > 0;
+    const bool tap = opts->tap_count > 0;
     if (tap) {
         s_touch.x = opts->tap_x[0];
         s_touch.y = opts->tap_y[0];
@@ -167,8 +167,6 @@ int sim_run_headless(const sim_opts_t *opts)
     }
 
     for (int i = 0; i < opts->frames; i++) {
-        /* One 100 ms step with the finger down, released on the next: enough for
-           LVGL to deliver a click, short enough not to look like a long press. */
         /* N prompts 3.5 s apart: the fake answers in 2.2 s, so each turn ends
            before the next one starts. Used to prove the transcript keeps
            updating after the 8-message ring saturates. */
@@ -180,11 +178,12 @@ int sim_run_headless(const sim_opts_t *opts)
                 ai_chat_send(prompt);
             }
         }
+        /* Each tap is one 100 ms step with the finger down and the next step up.
+           Up to four points, spread over the back half of the run so each one
+           lands after the screen it opened has settled. */
         if (tap) {
-            /* Up to four taps, spread over the last two thirds of the run so
-               each one lands after the previous screen has settled. */
             s_touch.pressed = false;
-            for (int t = 0; t < opts->taps; t++) {
+            for (int t = 0; t < opts->tap_count; t++) {
                 const int at = opts->frames * (35 + 15 * t) / 100;
                 if (i == at) {
                     s_touch.x = opts->tap_x[t];
