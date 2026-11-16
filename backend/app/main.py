@@ -9,6 +9,7 @@ from .auth import UnauthorizedError
 from .routes import actions_router, mac_router, state_router
 from .settings import settings
 from .sources.ha import HaPoller, ha_configured, ha_source
+from .sources.weather import WeatherPoller, weather_source
 
 UNAUTHORIZED_BODY = {
     "ok": False,
@@ -18,25 +19,32 @@ UNAUTHORIZED_BODY = {
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Start the Home Assistant loop only when both URL and token exist.
+    """Start the source loops for as long as the app serves.
 
-    An unconfigured hub (including every test run, where the conftest blanks
-    ``HASS_TOKEN``) must not open a connection or leave a background task.
+    Weather has defaults, so its loop always starts. Home Assistant runs only
+    when both its URL and token exist: an unconfigured hub (including every
+    test run, where the conftest blanks ``HASS_TOKEN``) must not open a
+    connection or leave a background task.
     """
 
-    poller_task: asyncio.Task | None = None
+    tasks: list[asyncio.Task] = []
     if ha_configured(settings):
-        poller_task = asyncio.create_task(HaPoller(ha_source).run(), name="ha-poller")
+        tasks.append(asyncio.create_task(HaPoller(ha_source).run(), name="ha-poller"))
+    tasks.append(
+        asyncio.create_task(WeatherPoller(weather_source).run(), name="weather-poller")
+    )
     try:
         yield
     finally:
-        if poller_task is not None:
-            poller_task.cancel()
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
             try:
-                await poller_task
+                await task
             except asyncio.CancelledError:
                 pass
         await ha_source.aclose()
+        await weather_source.aclose()
 
 
 app = FastAPI(

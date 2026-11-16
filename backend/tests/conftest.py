@@ -35,3 +35,25 @@ def _empty_app_state():
     yield
     app_state.reset()
 
+
+@pytest.fixture(autouse=True)
+def _no_weather_network(monkeypatch):
+    """The weather loop starts on every boot; the suite must not call Open-Meteo.
+
+    Tests that exercise the lifespan install their own fake poller on top of
+    this one.
+    """
+
+    import asyncio
+
+    import app.main as main
+
+    class _IdlePoller:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        async def run(self) -> None:
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(main, "WeatherPoller", _IdlePoller)
+
