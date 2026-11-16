@@ -31,7 +31,7 @@ LVGL 9.
 - Header: the configured dashboard name, and the clock on the right with the
   link dot beside it. Footer: the board's IP on the left, `SYS 47°C 26K 0D`
   centred — SoC temperature, free internal heap in KiB and whole days of uptime,
-  amber from 65 °C — and `v1.6.0` plus the commit count on the right.
+  amber from 65 °C — and `v1.6.1` plus the commit count on the right.
 - Tap the Wi-Fi card for the last 60 samples of RSSI as a line chart with
   min/avg/max, and the weather card for the next 24 hours of temperature. The
   four summary cards open the tab they summarise instead — see
@@ -145,8 +145,10 @@ N32R16-class module, not the N16R8 in the vendor BOM. Consequences baked into
 
 - `CONFIG_ESPTOOLPY_OCT_FLASH=y` + `FLASHMODE_OPI` + `FLASH_SAMPLE_MODE_DTR`, so
   the bootloader stops second-guessing the chip.
-- `CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y`. The image is still built for a 4 MB
-  partition, so ~28 MB of the flash is currently unallocated; see [Status](#status).
+- `CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y`. `partitions.csv` now uses the whole chip:
+  two 7.5 MiB OTA slots and a 16.9 MiB `storage` tail reserved for a future
+  log/asset store (defined, not mounted). `make layout-check` asserts the table
+  and the image fit; see [OTA layout](docs/ota.md).
 - `CONFIG_SPIRAM_MODE_OCT=y` stays correct for the 1.8 V PSRAM.
 
 esptool still writes the bootloader with `--flash_mode dout`; that is ESP-IDF's
@@ -497,7 +499,40 @@ onto `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD`, `ESP32_AI_
 onto `MONITOR_AI_URL`, `ESP32_TZ` onto `MONITOR_TZ`, and reads the oMLX key from
 `~/.omlx/lan_api_key.txt` into `MONITOR_AI_KEY`. `sdkconfig.defaults` is never touched — it is committed.
 
-- `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — empty means offline.
+Wi-Fi now lives in NVS: flash once, then `wifi <ssid> [pass]` on the console.
+`make provision` still seeds the first boot from `sdkconfig`; once a record has
+been stored, NVS wins and the `sdkconfig` value is only the fallback for a board
+whose NVS has never held an SSID.
+
+`wifi clear` stores an empty credential rather than deleting it, so a cleared
+board stays offline across reboots even when `sdkconfig` still carries a seed.
+`factory-reset yes` erases NVS, and the image's seed applies again on the next
+boot.
+
+The console is on UART0 by default (`CONFIG_MONITOR_REPL_CHANNEL`), so attach
+`idf.py monitor` only when the channel is USB-JTAG. On UART0 use miniterm, which
+sends the console's raw bytes without a line discipline of its own:
+
+```sh
+python3 -m serial.tools.miniterm /dev/cu.wchusbserial* 115200 --raw
+```
+
+| Console command | Effect |
+|---|---|
+| `wifi <ssid> [pass]` | join and store in NVS; ssid 1–32 chars, pass 0–63 (none = open network). On a board that booted offline, reboot afterwards so the HTTP, weather, Home Assistant, Mac and camera feeds start |
+| `wifi clear` | store an empty credential: offline across reboots, and it takes precedence over the `sdkconfig` seed until `factory-reset` |
+| `status` | firmware, wifi state / ssid / ip / rssi / time, heap, running slot |
+| `heap` | internal free, largest internal block, PSRAM free, console stack high-water mark |
+| `reboot` | restart the board |
+| `factory-reset yes` | erase NVS (Wi-Fi and every other setting) and restart; the image's `sdkconfig` Wi-Fi seed applies again |
+| `help` | the command list |
+
+The console echoes what you type, passphrase included — it goes to the terminal
+and is never logged. Where that matters, provision with `make provision`, or
+from a terminal that does not keep a transcript.
+
+- `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — the first-boot seed; empty
+  means the board boots offline until `wifi <ssid> [pass]` runs.
 - `MONITOR_DASHBOARD_NAME` — the name in the panel header and the web page
   title, default `Alex's Home dashboard`.
 - `MONITOR_REMOTE_URL` — any URL returning a JSON object, for example
@@ -608,9 +643,13 @@ snapshot inside its own timer callback.
   `lv_obj_set_scrollable`, `lv_obj_set_hidden`) that `ui_dashboard.c` and friends use, and
   the build died. `idf_component.yml` now pins the version, so a clean checkout does not
   depend on the gitignored `dependencies.lock`.
-- **32 MB flash, 4 MB partition.** `CONFIG_ESPTOOLPY_FLASHSIZE_32MB` matches the
-  chip; `partitions.csv` still allocates only the first 4 MB, so ~28 MB is unused
-  until the OTA layout is decided.
+- **32 MB flash, two 7.5 MiB OTA slots.** `CONFIG_ESPTOOLPY_FLASHSIZE_32MB`
+  matches the chip and `partitions.csv` now accounts for all of it: two equal
+  app slots, `otadata`, and a 16.9 MiB `storage` tail that is defined but not
+  mounted. `make layout-check` asserts the table (alignment, contiguity, slot
+  arithmetic, flash end) and that the image fills at most 75 % of a slot. Moving
+  a board from the old 4 MiB table needs one USB erase + flash — see
+  [OTA layout](docs/ota.md#migrating-from-the-4-mib-table).
 
 ## Status
 

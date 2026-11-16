@@ -465,7 +465,6 @@ void ui_ai_status(char *out, size_t len)
     const ai_state_t state = v != NULL ? v->state : AI_STATE_ERROR;
     const bool online = v != NULL && v->online;
     const bool configured = v != NULL && v->configured;
-    const int count = v != NULL ? v->count : 0;
     char err[64];
     snprintf(err, sizeof(err), "%s", v != NULL ? v->error : "");
     ai_chat_unlock();

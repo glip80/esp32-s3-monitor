@@ -1,0 +1,64 @@
+platform 1.6.0 -- boot memory budget for the Wi-Fi credential store and console
+===============================================================================
+
+Internal RAM is the scarce pool on this board (~27 KiB free at steady state
+with Wi-Fi and LVGL up); PSRAM has megabytes free. Every new task and buffer is
+therefore recorded here with its size, and the boot log prints the running
+total (`log_heap()` in main.c).
+
+What this platform adds
+-----------------------
+`wifi_creds_init()` (opens one NVS handle and closes it)      heap: rounded to 0
+`monitor_wifi_init()` (two FreeRTOS mutexes: status + join)   ~0.2 KiB internal
+`console_start()` (main/console.c):
+
+  console task stack                4096 B   internal, allocated at creation
+  task TCB (xTaskCreatePinnedToCore) ~132 B  internal (Xtensa, config-dependent)
+  UART0 driver install              512 B rx ring + driver object and locks
+                                    (~0.5 KiB together; no TX ring, no event queue)
+  line buffer + printf buffer       on the task stack, no extra heap
+  --------------------------------------------
+  predicted cost, UART0             ~4.8-5.3 KiB internal, 0 PSRAM
+
+  USB Serial/JTAG instead of UART0 adds a 512 B TX ring
+  (usb_serial_jtag_driver_install() takes rx and tx buffers), so
+  CONFIG_MONITOR_REPL_USB_JTAG is ~0.5 KiB more: ~5.3-5.8 KiB.
+
+The console task is created before bsp_display_init() on purpose, so a board
+whose panel fails still answers on the serial port.
+
+Measured on the board
+---------------------
+NOT MEASURED YET: no board was attached when this file was written
+(2026-11-16), so the boot log figures below are still open. Fill them from the
+first flashed boot; the lines are already in the log:
+
+  I (xxx) app: before console: internal N KiB, psram N KiB
+  I (xxx) app: after console: internal N KiB, psram N KiB
+  I (xxx) console: console on uart0, stack 4096 B
+  I (xxx) app: after wifi: internal N KiB, psram N KiB
+  I (xxx) app: after dashboard: internal N KiB, psram N KiB
+
+  before console:  ___ KiB internal, ___ KiB psram
+  after console:   ___ KiB internal, ___ KiB psram
+  after wifi:      ___ KiB internal, ___ KiB psram
+  after dashboard: ___ KiB internal, ___ KiB psram
+
+The delta between "before console" and "after console" is the figure to compare
+against the budget above.
+
+Console stack, for the board run
+--------------------------------
+`heap` prints the console task's own `uxTaskGetStackHighWaterMark(NULL)`, in
+bytes: the smallest gap left after the commands actually run. Record it here
+after exercising the console, and treat anything under ~1 KiB as a warning that
+`CONSOLE_TASK_STACK` needs raising:
+
+  high-water after `wifi <ssid> <pass>`:  ___ B of 4096
+  high-water after `wifi clear`:          ___ B of 4096
+  high-water after `status` + `heap`:     ___ B of 4096
+
+4096 B covers the 160-byte command line, the 224-byte printf buffer, the command
+dispatch and the monitor_wifi_reconnect() call chain (NVS commit plus
+esp_wifi_set_config/esp_wifi_connect). It is not sized for LVGL: the console
+never calls into the UI.

@@ -9,7 +9,7 @@ ACTIVATE ?= $(HOME)/.espressif/tools/activate_idf_v5.5.6.sh
 PORT     ?=
 IDF      = source $(ACTIVATE) >/dev/null 2>&1 && idf.py -B build $(if $(PORT),-p $(PORT),)
 
-.PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports version sim sim-shot sim-check \
+.PHONY: help build app flash monitor flash-monitor menuconfig size layout-check layout-self-test clean fullclean erase ports version test sim sim-shot sim-check \
         provision certs certs-dev macmon-install macmon-status macmon-uninstall macmon-ip \
         backend-test backend-up backend-down backend-logs backend-state backend-provision
 
@@ -27,6 +27,8 @@ help:
 	@echo "make menuconfig     configure Wi-Fi, Home Assistant and the dashboard name"
 	@echo "make version        print the firmware version from CMakeLists.txt"
 	@echo "make size           component size report"
+	@echo "make layout-check   assert the partition table and image fit (host only)"
+	@echo "make layout-self-test  run the layout gate's committed fixtures (host only)"
 	@echo "make certs          mint the local CA, hub leaf and board leaf (backend/certs)"
 	@echo "make certs ARGS=--force  re-mint; required to change an address"
 	@echo "make certs-dev      mint a 30-day set in backend/certs-dev, never trusted by the firmware"
@@ -39,6 +41,7 @@ help:
 	@echo "make sim            run the UI on the host, no flash, no board"
 	@echo "make sim-shot       render one deterministic frame to sim/build/sim-shot.ppm"
 	@echo "make sim-check      assert the simulator still renders and taps"
+	@echo "make test           all three host gates: sim-check, ai-test, audio-test"
 	@echo "make erase          erase the whole flash"
 	@echo "make clean          remove build artefacts (keeps sdkconfig)"
 
@@ -65,6 +68,16 @@ menuconfig:
 size:
 	@$(IDF) size
 
+# Host-only gate: reads partitions.csv and the image from the last `make build`;
+# no ESP-IDF environment and no board. Run it after any size-changing change.
+layout-check:
+	@python3 tools/check_layout.py --assert
+
+# The gate's own guard: the committed fixtures in tools/layout_fixtures/ must
+# all be rejected (and partitions.csv must pass) without a build.
+layout-self-test:
+	@python3 tools/check_layout.py --self-test
+
 sim:
 	@$(MAKE) -C sim run
 
@@ -73,6 +86,11 @@ sim-shot:
 
 sim-check:
 	@$(MAKE) -C sim check
+
+# Every host-side gate in one place. The three live in sim/Makefile because they
+# link the UI and the pure parsers against the host compiler, not the board.
+test:
+	@$(MAKE) -C sim check ai-test audio-test
 
 ports:
 	@source $(ACTIVATE) >/dev/null 2>&1 && python -m serial.tools.list_ports -v || true

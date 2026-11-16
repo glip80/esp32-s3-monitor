@@ -31,9 +31,10 @@ CONFIG_SPIRAM_RODATA=y
 CONFIG_SPIRAM_MEMTEST=n
 
 # --- OTA ----------------------------------------------------------------------
-# Two 4 MB app slots (partitions.csv); an image pushed to the inactive slot boots
-# as PENDING_VERIFY and app_main() confirms it once the dashboard is up. An image
-# that crashes before that is rolled back by the bootloader.
+# Two 7.5 MiB app slots (partitions.csv) and a 16.9 MiB storage tail reserved but
+# not mounted. An image pushed to the inactive slot boots as PENDING_VERIFY and
+# app_main() confirms it once the dashboard is up; an image that crashes before
+# that is rolled back by the bootloader.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
@@ -65,7 +66,8 @@ CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_USE_CUSTOM_MALLOC=y
 CONFIG_LV_USE_CLIB_STRING=y
 CONFIG_LV_USE_CLIB_SPRINTF=y
-CONFIG_LV_MEMCPY_MEMSET_STD=y
+# LV_MEMCPY_MEMSET_STD does not exist in LVGL 9: LV_USE_CLIB_STRING above is what
+# selects the C library memcpy/memset.
 CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=y
 CONFIG_LV_DEF_REFR_PERIOD=15
 CONFIG_LV_OBJ_STYLE_CACHE=y
@@ -96,7 +98,8 @@ CONFIG_LV_FONT_MONTSERRAT_40=y
 CONFIG_LV_FONT_DEFAULT_MONTSERRAT_16=y
 
 # --- Networking ---------------------------------------------------------------
-CONFIG_LWIP_SNTP=y
+# SNTP has no enable symbol in ESP-IDF 5.5: lwip always builds it in and only the
+# server count and update delay are configurable.
 CONFIG_LWIP_NETIF_STATUS_CALLBACK=y
 
 # --- Board: ESP32-S3-Touch-LCD-7C (verified on hardware) ----------------------

@@ -572,7 +572,7 @@ lv_obj_t *ui_mac_create(lv_obj_t *parent)
     lv_obj_set_style_bg_color(s_root, C_BG, 0);
     lv_obj_set_style_bg_opa(s_root, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(s_root, false);
-    lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_root, true);
     lv_obj_add_event_cb(s_root, on_draw, LV_EVENT_DRAW_MAIN, NULL);
 
     return s_root;
@@ -598,10 +598,10 @@ void ui_mac_set_visible(bool on)
     }
     s_visible = on;
     if (on) {
-        lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(s_root, false);
         s_last_ms = 0;
         lv_obj_invalidate(s_root);
     } else {
-        lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(s_root, true);
     }
 }

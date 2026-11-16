@@ -1,29 +1,136 @@
 # OTA layout and the on-board HTTP service
 
 The first bring-up used a single 4 MB `factory` partition on a 32 MB flash, which
-left 28 MB unusable and meant every firmware change needed the USB cable. This
-document records the layout that replaced it and how an update is pushed.
+left 28 MB unusable and meant every firmware change needed the USB cable. A
+second layout gave the board two 4 MiB OTA slots; 1.6.0 replaces it with two
+7.5 MiB slots and a reserved storage tail, so the whole chip is accounted for.
+This document records that layout, how an update is pushed, and how to migrate a
+board that still runs the 4 MiB table.
 
-## Partition table
+## The 32 MB table (1.6.0)
 
 `partitions.csv`, 32 MB octal flash:
 
 | Name | Type | SubType | Offset | Size | Purpose |
 |---|---|---|---|---|---|
-| `nvs` | data | nvs | 0x009000 | 24 KiB | Wi-Fi/NVS state |
+| `nvs` | data | nvs | 0x009000 | 24 KiB | Wi-Fi and panel settings (NVS) |
 | `otadata` | data | ota | 0x00f000 | 8 KiB | which slot boots next |
 | `phy_init` | data | phy | 0x011000 | 4 KiB | RF calibration |
-| `ota_0` | app | ota_0 | 0x020000 | 4 MiB | slot A |
-| `ota_1` | app | ota_1 | 0x420000 | 4 MiB | slot B |
+| `ota_0` | app | ota_0 | 0x020000 | 7.5 MiB (0x780000) | slot A |
+| `ota_1` | app | ota_1 | 0x7a0000 | 7.5 MiB (0x780000) | slot B |
+| `storage` | data | spiffs | 0xf20000 | 16.9 MiB (0x10e0000) | reserved, not mounted |
 
-The image is ~1.4 MB, so 4 MiB per slot leaves room to grow; the remaining
-~24 MB stays contiguous and unallocated on purpose. A data partition (metric
-log, assets) is a separate decision and can be appended after `ota_1` without
-moving either app slot, so it does not force another reflash.
+The two slots are why this table exists: an image carrying fonts, a Hebrew face
+and the hub client must not force a third table change. The image is ~1.7 MB, so
+a slot is about 22 % full; the rest is deliberate headroom, not spare flash that
+needs filling. `ota_1` starts at `ota_0.offset + ota_0.size` (0x7a0000), and
+`storage` ends exactly at 0x2000000. The 56 KiB (0xE000) between `phy_init`
+(ends 0x12000) and `ota_0` (0x20000) pads the app slot to the next 64 KiB
+boundary; it is the only legal gap, because an app partition must be mapped on
+a 64 KiB boundary.
 
-There is no `factory` partition: the bootloader falls back to `ota_0` when
+There is no `factory` partition. The bootloader falls back to `ota_0` when
 `otadata` is blank, and `esp_ota_get_next_update_partition()` then points at
-`ota_1`. Updates alternate between the two slots.
+`ota_1`; updates alternate between the two slots.
+
+`make layout-check` is the host-side gate for this file. It needs no ESP-IDF and
+no board, reads `partitions.csv` plus `build/esp32_s3_monitor.bin`, and prints
+one JSON line:
+
+```json
+{"slot_kb":7680,"app_bytes":1745584,"fill_pct":22.2,"end":"0x2000000","flash":"0x2000000","verdict":"pass"}
+```
+
+It exits 1 on any error with or without `--assert`, so a script cannot mistake a
+`"verdict":"fail"` for success. It fails on a flash size that is not a known
+4/8/16/32/64 MB module (or is misaligned, or smaller than the table), a first
+partition not at 0x9000 (the 0x1000 partition table sits at 0x8000), a partition
+that is not 4 KiB aligned (or an app partition that is not 64 KiB aligned), an
+overlap or a stray gap, unequal OTA slots or the wrong `ota_1` offset, a missing
+or mistyped `otadata` (must be data/ota and 0x2000), a missing or mistyped
+`storage` (must be data/spiffs), a table that does not end exactly at the flash
+size, and an image over 75 % of a slot. A stale image (older than
+`partitions.csv`) is a warning in the JSON, not a failure. Run
+`make layout-self-test` to exercise the committed fixtures in
+`tools/layout_fixtures/`; it needs no build.
+
+The old 4 MiB table fails the gate for two reasons: it has no `storage`
+partition, and it ends at 0x820000 of 0x2000000. `--flash` only accepts a real
+module size, so `--flash 0x820000` cannot wave it through either.
+
+## `storage` is reserved, not mounted
+
+The tail is a `data`/`spiffs` partition so a future task can format and mount it
+without moving an app slot, but nothing in the firmware references it today:
+there is no `esp_spiffs` in any `REQUIRES` and no `esp_vfs_spiffs_register()`
+call. It is reserved for one of three candidate uses, each of which waits for a
+reason:
+
+- **Certificate rotation.** A cert store would put long-lived credentials on a
+  flash-write path. The sector budget is finite (~100k erase cycles, before NVS
+  wear levelling), so a rotation policy has to exist first — with the HTTPS
+  work, not before it.
+- **Logs.** They already go to the hub over `/api/metrics` and the backend's
+  ingest, so a local ring would duplicate them and need its own upload path.
+- **Screenshots.** They are generated on demand and never cached on the panel.
+
+Mounting it later is its own task: it needs a format version, a mount/format
+policy and a wear story. It must stay a data partition after `ota_1`; growing
+either app slot into it would move the other slot and force another erase.
+
+## Migrating from the 4 MiB table
+
+An OTA image cannot perform this migration: a partition table is written by the
+flasher, not by an app image. The offsets also moved (`ota_1` from 0x420000 to
+0x7a0000), so the running 4 MiB table and the 1.6.0 layout are different
+geometries; an OTA would leave the old table in place behind the new image. One
+USB flash is mandatory:
+
+```sh
+make erase     # idf.py erase-flash: wipes the whole 32 MB chip
+make flash     # bootloader + the new table + the app in ota_0
+```
+
+`make erase` wipes NVS, and with it the Wi-Fi credential and every panel setting
+stored there. The board comes back offline and has to be re-provisioned on the
+console:
+
+```sh
+wifi <ssid> <pass>    # stores the credential in NVS and joins
+reboot                # the HTTP, weather, HA, Mac and camera feeds start online
+```
+
+This is why the NVS credential store and the console landed first (Task 1): the
+erase is unavoidable, and the alternative was rebuilding with the passphrase in
+`sdkconfig` for every reflash. The cost is one erase + one USB flash (minutes,
+not an OTA), all NVS state lost, and the Wi-Fi credential entered once. There is
+no way to keep NVS across the table change without backing up the flash, and
+carrying stale NVS across a layout change is not worth the risk.
+
+After the first boot, `otadata` is blank, so the bootloader boots `ota_0`; the
+first OTA targets `ota_1`. `GET /api/metrics` should report `"partition":"ota_0"`
+and `"next_partition":"ota_1"` before the first push.
+
+### Rollback to the previous table
+
+The old layout is one commit away, but it also needs a deliberate erase:
+
+```sh
+git checkout <prev> -- partitions.csv
+make build                     # current sources, old table
+make erase && make flash
+```
+
+This restores the old table but builds the *current* firmware against it; it does
+not produce the 1.5.x image. To restore the 1.5.x firmware as well, build from
+the old commit (or a worktree checked out at it) instead of taking only its
+table.
+
+Then re-enter Wi-Fi with `wifi <ssid> <pass>`. The erase is part of the
+rollback, not optional: it clears `otadata`, which under the new table may point
+at `ota_1`, and the old table puts `ota_1` at 0x420000 instead of 0x7a0000, so
+without the erase the bootloader can select a slot holding the new layout's
+data. The 1.5.x image also predates this table and has no concept of `storage`.
 
 ## Update flow
 
@@ -38,19 +145,37 @@ There is no `factory` partition: the bootloader falls back to `ota_0` when
    the previous slot by the bootloader on the next reset.
 
 The body must carry `Content-Length` (a browser `fetch`/XHR and
-`curl --data-binary` both do); the handler writes in 1 KiB chunks so a 1.4 MB
+`curl --data-binary` both do); the handler writes in 1 KiB chunks so a 1.7 MB
 image never sits in RAM.
 
 ## Pushing an image
 
 ```sh
 make build
+make layout-check
 curl --data-binary @build/esp32_s3_monitor.bin http://<board-ip>/update
 ```
 
 or open `http://<board-ip>/` and pick the `.bin`. The board logs the slot it
-booted from, and `GET /api/metrics` reports `version`, `partition` and the slot
-that the next update would target.
+booted from, and `GET /api/metrics` reports `version`, `partition`, the slot
+that the next update would target, and the slot size.
+
+## Hub compatibility
+
+`/api/metrics` now reports `"slot_kb":7680` and `"next_partition":"ota_1"` (or
+`ota_0` after a push), alongside `version` and `partition`.
+
+The hub's `BoardSource.ota` must size its upload timeout and body cap from
+`slot_kb`, not from a literal 4 MiB. This is a **change request against
+`2026-11-16-panel-hub-backend.md` Task 9** (in re-review); this plan does not
+edit that document. Until that change lands, the hub's 4 MiB OTA cap stays as it
+is: the ~1.7 MB image is well under it, and the larger slots are firmware
+headroom rather than a demand that the hub accept a bigger body today. Raising
+the cap is the backend's decision and belongs in that plan.
+
+The hub's success rule — `version` or `partition` changed within 60 s — is
+unaffected: the slots still alternate, so `partition` flips on every successful
+push.
 
 ## Rollback test
 
