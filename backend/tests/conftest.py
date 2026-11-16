@@ -2,10 +2,10 @@
 
 import os
 
-os.environ.setdefault("BACKEND_TOKEN", "test-token")
+os.environ["BACKEND_TOKEN"] = "test-token"
 for _name in (
     "HA_URL",
-    "HA_TOKEN",
+    "HASS_TOKEN",
     "CAM_URL",
     "CAM_USER",
     "CAM_PASSWORD",
@@ -16,4 +16,4 @@ for _name in (
     "PANEL_TOKEN",
     "CA_CERTFILE",
 ):
-    os.environ.setdefault(_name, "")
+    os.environ[_name] = ""

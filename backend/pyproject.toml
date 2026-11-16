@@ -14,6 +14,7 @@ dependencies = [
 dev = [
     "jsonschema>=4.23",
     "pytest>=8.3",
+    "respx>=0.22",
 ]
 
 [tool.pytest.ini_options]

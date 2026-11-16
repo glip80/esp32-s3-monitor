@@ -1,5 +1,6 @@
 """Application settings, read once from the environment and an optional .env."""
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,7 +13,7 @@ class Settings(BaseSettings):
 
     backend_token: str
     ha_url: str = ""
-    ha_token: str = ""
+    ha_token: str = Field(default="", validation_alias="HASS_TOKEN")
     cam_url: str = ""
     cam_user: str = ""
     cam_password: str = ""
