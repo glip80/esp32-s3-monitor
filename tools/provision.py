@@ -205,14 +205,16 @@ def dotenv_value(value):
 
     A lone single quote uses double quotes.  Without a single quote, ``#``,
     ``"``, ``$`` or ``\`` use single quotes, which are literal in both compose
-    and python-dotenv.  A single quote combined with ``"``, ``\`` or ``$`` has
-    no unambiguous spelling in both parsers, so it is refused.  The error names
-    the character, never the value.
+    and python-dotenv.  A single quote combined with ``"``, ``\`` or ``$``, or
+    any value ending in ``\``, has no unambiguous spelling in both parsers, so
+    it is refused.  The error names the character, never the value.
     """
     if not value:
         return ""
     if "\n" in value or "\r" in value:
         raise DotenvValueError("contains a newline")
+    if value.endswith("\\"):
+        raise DotenvValueError("ends with a backslash")
     if "'" in value:
         if '"' in value:
             raise DotenvValueError(

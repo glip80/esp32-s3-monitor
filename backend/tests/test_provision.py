@@ -108,6 +108,8 @@ def test_env_is_600_tokens_survive_and_no_value_is_printed(
         assert value not in printed
 
 
+# parse_env_file strips quotes but does not emulate compose/python-dotenv
+# interpolation, so the refusal cases below are the guard for those semantics.
 @pytest.mark.parametrize(
     "value",
     ["a'b", "a#b", "a$b", 'a"b', "plain", "", "a\\b", 'a"b$c'],
@@ -124,6 +126,7 @@ def test_dotenv_value_round_trips(tmp_path, value):
         ('a\'"b', "both a single and a double quote"),
         ("a'b\\c", "single quote and a backslash"),
         ("a'b$c", "single quote and a dollar sign"),
+        ("a\\", "ends with a backslash"),
     ],
 )
 def test_dotenv_value_refuses_and_names_the_character(value, reason):
