@@ -10,7 +10,8 @@ PORT     ?=
 IDF      = source $(ACTIVATE) >/dev/null 2>&1 && idf.py -B build $(if $(PORT),-p $(PORT),)
 
 .PHONY: help build app flash monitor flash-monitor menuconfig size layout-check layout-self-test clean fullclean erase ports version test sim sim-shot sim-check \
-        provision macmon-install macmon-status macmon-uninstall macmon-ip
+        provision certs certs-dev macmon-install macmon-status macmon-uninstall macmon-ip \
+        backend-test backend-up backend-down backend-logs backend-state backend-provision
 
 help:
 	@echo "make build          configure and compile"
@@ -18,7 +19,7 @@ help:
 	@echo "make flash PORT=... pin a specific port, e.g. /dev/cu.wchusbserial1420"
 	@echo "make monitor        serial console, Ctrl+] to quit"
 	@echo "make flash-monitor  flash then open the console"
-	@echo "make provision      copy Wi-Fi/HA/camera/oMLX credentials from the env into sdkconfig"
+	@echo "make provision      write firmware sdkconfig and backend/.env from the env"
 	@echo "make ports          list serial ports with their USB IDs"
 	@echo "make macmon-install install the Mac metrics agent (login item, no sudo)"
 	@echo "make macmon-status  is the agent up, and on which URL"
@@ -28,6 +29,15 @@ help:
 	@echo "make size           component size report"
 	@echo "make layout-check   assert the partition table and image fit (host only)"
 	@echo "make layout-self-test  run the layout gate's committed fixtures (host only)"
+	@echo "make certs          mint the local CA, hub leaf and board leaf (backend/certs)"
+	@echo "make certs ARGS=--force  re-mint; required to change an address"
+	@echo "make certs-dev      mint a 30-day set in backend/certs-dev, never trusted by the firmware"
+	@echo "make backend-test   run the hub pytest suite"
+	@echo "make backend-provision write backend/.env from the secrets file (mode 600)"
+	@echo "make backend-up     build and start the hub on https://ap-mini.local:8097"
+	@echo "make backend-state  show the hub container's health"
+	@echo "make backend-logs   follow the hub container's log"
+	@echo "make backend-down   stop the hub container (the /data volume stays)"
 	@echo "make sim            run the UI on the host, no flash, no board"
 	@echo "make sim-shot       render one deterministic frame to sim/build/sim-shot.ppm"
 	@echo "make sim-check      assert the simulator still renders and taps"
@@ -99,6 +109,43 @@ macmon-uninstall:
 
 macmon-ip:
 	@tools/macmon/install.sh ip
+
+# ---------------------------------------------------------------------------
+# Hub TLS: one local CA, a leaf for the hub and a leaf for the board. The board
+# copies under main/net/certs/ are what the firmware bundles. Both directories
+# are git-ignored; override the addresses with HUB_HOST/HUB_IP/BOARD_HOST/BOARD_IP.
+# certs-dev writes backend/certs-dev/ and main/net/certs-dev/ instead: that set
+# expires in 30 days and is never trusted by the firmware, so it must not go
+# into a board build.
+# ---------------------------------------------------------------------------
+certs:
+	@tools/certs.sh $(ARGS)
+
+certs-dev:
+	@tools/certs.sh --dev $(ARGS)
+
+# ---------------------------------------------------------------------------
+# Hub: the FastAPI backend the panel polls. `make certs` must have run once so
+# compose can mount hub.crt, hub.key and ca.crt; `make backend-provision`
+# writes backend/.env, which is git-ignored and mode 600.
+# ---------------------------------------------------------------------------
+backend-test:
+	@cd backend && uv run pytest -v
+
+backend-provision:
+	@python3 tools/provision.py --backend-only $(ARGS)
+
+backend-up:
+	@cd backend && docker compose up -d --build
+
+backend-down:
+	@cd backend && docker compose down
+
+backend-logs:
+	@cd backend && docker compose logs -f --tail=100
+
+backend-state:
+	@cd backend && docker compose ps
 
 version:
 	@awk -F'"' '/^set\(PROJECT_VER/ {print $$2}' CMakeLists.txt

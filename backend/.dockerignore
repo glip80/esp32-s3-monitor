@@ -1,0 +1,11 @@
+# Build context hygiene: the compose build context is backend/, and nothing
+# here may reach the daemon or the image.
+certs/
+certs-dev/
+.env
+.venv/
+.pytest_cache/
+tests/
+.git
+__pycache__/
+*.pyc

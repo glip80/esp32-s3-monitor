@@ -1,0 +1,22 @@
+{
+  "cameras": [
+    {
+      "id": "cam-01",
+      "name": "Front door",
+      "online": true,
+      "recording": {
+        "active": true,
+        "profile": "main",
+        "started_at": 1763308800
+      }
+    },
+    {
+      "id": "hik-01",
+      "name": "Driveway",
+      "online": false,
+      "recording": {
+        "active": false
+      }
+    }
+  ]
+}

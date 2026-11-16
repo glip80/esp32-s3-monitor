@@ -83,6 +83,50 @@ at 65 °C, and each field degrades on its own (`--°C`, `--K`, `--D`), so a dead
 temperature sensor cannot hide the heap figure. The fourth, free PSRAM, is no
 longer on the panel at all; it is still in `/api/metrics`.
 
+## Backend
+
+The firmware does not talk to Home Assistant, the camera dashboard, oMLX or
+macmon directly. A hub beside it does that work and serves two JSON documents
+over HTTPS on **8097**:
+
+| Endpoint | Document |
+|---|---|
+| `GET /api/v1/state` | Weather, Home Assistant devices, camera list and stale-source notices. |
+| `GET /api/v1/mac` | The Mac performance document for the MAC tab. |
+| `GET /api/v1/device` | The board's own health, as the hub last saw it. |
+
+The same process proxies device actions, camera stills and the AI chat stream,
+holds the upstream credentials, and forwards firmware images to the board's
+`/update`. Both documents are behind one shared bearer token and always answer
+`200` so `online`/`age_s` reach the panel; the contract lives in `contract/`.
+
+```sh
+make certs                 # local CA, hub leaf, board leaf + firmware copies
+make backend-provision     # backend/.env, mode 600; generates the two tokens
+make backend-up            # docker compose up -d --build
+make backend-state         # container health
+make backend-test          # pytest; no board, certs or network needed
+curl --cacert backend/certs/ca.crt https://ap-mini.local:8097/healthz
+```
+
+- The hub is HTTPS only. Import `backend/certs/ca.crt` into the Mac/browser
+  trust store (or pass `--cacert` to `curl`); the firmware **will** bundle its
+  own copy from `main/net/certs/ca.crt`, added by the companion firmware plan.
+- The board's HTTPS URL is `https://192.168.68.123` (the certificate's IP SAN),
+  set as `PANEL_BASE_URL`; `esp32-panel.local` is for browsers, not the
+  container's resolver.
+- The board's HTTPS server, `PANEL_TOKEN`/`X-Panel-Token` and the
+  `main/net/certs/` bundle arrive with the companion firmware plan. Until it
+  lands, this branch's firmware is plain HTTP and the board poll/OTA report
+  offline, so `PANEL_BASE_URL`/`CA_CERTFILE` are not usable.
+- `backend/.env` is git-ignored and mode 600. `BACKEND_TOKEN` and `PANEL_TOKEN`
+  are generated once and reused; `HASS_TOKEN`, the camera credentials and the
+  oMLX key are copied from the existing secrets file.
+- The CA **key** (`backend/certs/ca.key`) stays on the host and is never
+  mounted into the container. Only the hub leaf, its key and the public CA are.
+- Full architecture, env table, failure modes, certificate rotation and the
+  rollback runbook: [`docs/backend.md`](docs/backend.md).
+
 ## Hardware facts
 
 ### Module (measured, not from the BOM)
@@ -559,8 +603,11 @@ main/
     ├── ui_cameras.[ch]    2x2 camera wall with LIVE/REC/OFFLINE badges
     ├── lv_mem_psram.c     LVGL allocator backed by PSRAM
     └── ui_mac.[ch]        btop-style Mac view, drawn with draw primitives
+backend/                   FastAPI hub: HTTPS API, source pollers, chat store
+contract/                  v1 JSON schemas and examples (hub and firmware)
 sim/                       host build: same UI, SDL window, fake data
-docs/                      OTA notes, EIM config, QEMU plan, baseline frames
+tools/                     provision, certificates, macmon agent
+docs/                      backend runbook, OTA notes, EIM config, QEMU plan, baseline frames
 ```
 
 Rendering goes through `espressif/esp_lvgl_adapter` in `DOUBLE_FULL` tear-avoid

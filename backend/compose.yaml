@@ -1,0 +1,50 @@
+services:
+  hub:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: panel-hub:latest
+    ports:
+      - "8097:8097"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AI_DB_PATH: /data/ai.sqlite3
+      CA_CERTFILE: /certs/ca.crt
+    volumes:
+      - panel-data:/data
+      # Run `make certs` first. Only the hub's leaf and the public CA enter the
+      # container; backend/certs/ca.key stays on the host, which is why the three
+      # files are mounted one by one instead of the whole directory.
+      - ./certs/hub.crt:/certs/hub.crt:ro
+      - ./certs/hub.key:/certs/hub.key:ro
+      - ./certs/ca.crt:/certs/ca.crt:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    security_opt:
+      - no-new-privileges:true
+    # /healthz is public, so no token is needed here. The chain is still
+    # verified against the mounted CA; only the 127.0.0.1 hostname is skipped,
+    # because the certificate names ap-mini.local.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import ssl, urllib.request;
+          context = ssl.create_default_context(cafile="/certs/ca.crt");
+          context.check_hostname = False;
+          urllib.request.urlopen("https://127.0.0.1:8097/healthz", context=context, timeout=3)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  panel-data:

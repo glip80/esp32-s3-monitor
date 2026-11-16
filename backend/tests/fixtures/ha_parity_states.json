@@ -1,0 +1,37 @@
+[
+  {
+    "entity_id": "climate.living",
+    "state": "heat",
+    "attributes": {"friendly_name": "Living Thermostat"}
+  },
+  {
+    "entity_id": "media_player.tv",
+    "state": "paused",
+    "attributes": {"friendly_name": "TV"}
+  },
+  {
+    "entity_id": "cover.shutter",
+    "state": "opening",
+    "attributes": {"friendly_name": "Shutter"}
+  },
+  {
+    "entity_id": "vacuum.roomba",
+    "state": "returning",
+    "attributes": {"friendly_name": "Roomba"}
+  },
+  {
+    "entity_id": "switch.idle",
+    "state": "off",
+    "attributes": {"friendly_name": "Idle Switch"}
+  },
+  {
+    "entity_id": "lock.front",
+    "state": "locked",
+    "attributes": {"friendly_name": "Front Lock"}
+  },
+  {
+    "entity_id": "switch.offline",
+    "state": "unavailable",
+    "attributes": {"friendly_name": "Offline Switch"}
+  }
+]

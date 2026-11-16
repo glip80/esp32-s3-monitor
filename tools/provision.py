@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""provision -- render the board's private credentials into sdkconfig.
+"""provision -- render private credentials into sdkconfig and backend/.env.
 
 `sdkconfig` is gitignored and is where this firmware reads Home Assistant, camera
 dashboard and oMLX credentials from (see `main/Kconfig.projbuild`). Wi-Fi is the
@@ -14,15 +14,21 @@ part, so this maps environment variables -- normally sourced from
 `~/.config/esp32-s3-monitor/secrets.env` by `~/.zshrc` -- onto the matching
 `CONFIG_MONITOR_*` symbols:
 
-  make provision                  write what is set, skip what is not
-  make provision ARGS=--check     report only, change nothing
+The same run also renders the hub's `backend/.env`, which the compose stack
+reads.  It is rewritten on every run, reusing any token it generated before.
+It reuses `HASS_TOKEN`, the camera and oMLX settings; `BACKEND_TOKEN` and
+`PANEL_TOKEN` are generated when no source supplies one.  `make
+backend-provision` writes only that file and does not need a configured
+firmware build.
 
-Sources, in order: the process environment, the secrets file, and for the oMLX
-key the 0600 file oMLX already writes (`~/.omlx/lan_api_key.txt`).  Whitespace
-is trimmed and one pair of surrounding quotes removed; nothing is interpreted.
+Sources, in order: the process environment, the secrets file, the 0600 oMLX key
+file (`~/.omlx/lan_api_key.txt`) for `AI_KEY`, an existing `backend/.env`, and
+finally the documented defaults.  Whitespace is trimmed and one pair of
+surrounding quotes removed; nothing is interpreted.
 
-Values are never printed, only the symbol and its character count, so the output
-is safe to paste into an issue or a commit message.
+Values are never printed, only the key, its state and its character count, so
+the output is safe to paste into an issue or a commit message.  `backend/.env`
+is written atomically with mode 600.
 
 Kconfig keeps a value already present in `sdkconfig` over any defaults file, so
 this rewrites `sdkconfig` in place.  `sdkconfig.defaults` is never touched: it is
@@ -33,12 +39,19 @@ import argparse
 import os
 import pathlib
 import re
+import secrets
+import stat
 import sys
+import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 SDKCONFIG = REPO / "sdkconfig"
+BACKEND_ENV = REPO / "backend" / ".env"
 DEFAULT_ENV_FILE = pathlib.Path.home() / ".config" / "esp32-s3-monitor" / "secrets.env"
 OMLX_KEY = pathlib.Path.home() / ".omlx" / "lan_api_key.txt"
+
+DEFAULT_AI_MODEL = "Qwen3.6-35B-A3B-OptiQ-4bit"
+DEFAULT_AI_PERSONA = "Pixl, the face on a 7-inch home instrument panel"
 
 # (env name, Kconfig symbol, label, fallback file)
 MAPPING = (
@@ -55,6 +68,47 @@ MAPPING = (
 )
 
 LINE = re.compile(r"^(CONFIG_%s)=(.*)$")
+
+# backend/.env keys: (output key, label, source names, default, generator,
+# fallback).  The only fallback is the "omlx" key-file sentinel.
+# The output key is also the last source name, so a backend setting already in
+# the environment behaves exactly as pydantic-settings would read it.
+BACKEND_MAPPING = (
+    ("BACKEND_TOKEN", "hub bearer token", ("BACKEND_TOKEN",), None, "token", None),
+    ("HA_URL", "Home Assistant URL",
+     ("ESP32_HA_URL", "HA_URL"), "http://host.docker.internal:8123", None, None),
+    ("HASS_TOKEN", "Home Assistant token", ("HASS_TOKEN",), "", None, None),
+    ("CAM_URL", "camera dashboard URL", ("ESP32_CAM_URL", "CAM_URL"), "", None, None),
+    ("CAM_USER", "camera dashboard user",
+     ("ESP32_CAM_USER", "CAM_USER"), "", None, None),
+    ("CAM_PASSWORD", "camera dashboard password",
+     ("ESP32_CAM_PASSWORD", "CAM_PASSWORD"), "", None, None),
+    ("MACMON_URL", "Mac metrics endpoint",
+     ("MACMON_URL",), "http://host.docker.internal:9100/metrics.json", None, None),
+    ("AI_URL", "oMLX URL", ("ESP32_AI_URL", "AI_URL"), "", None, None),
+    ("AI_KEY", "oMLX key", ("ESP32_AI_KEY", "AI_KEY"), "", None, "omlx"),
+    ("AI_MODEL", "oMLX model", ("ESP32_AI_MODEL", "AI_MODEL"),
+     DEFAULT_AI_MODEL, None, None),
+    ("AI_DB_PATH", "chat store path", (), "/data/ai.sqlite3", None, None),
+    ("AI_PERSONA", "oMLX persona", (), DEFAULT_AI_PERSONA, None, None),
+    ("AI_MAX_TOKENS", "reply budget", (), "120", None, None),
+    ("AI_TEMPERATURE", "sampling temperature", (), "0.7", None, None),
+    ("PANEL_BASE_URL", "board URL",
+     ("PANEL_BASE_URL",), "https://192.168.68.123", None, None),
+    ("PANEL_TOKEN", "board token", ("PANEL_TOKEN",), None, "token", None),
+    ("CA_CERTFILE", "CA bundle in the container",
+     ("CA_CERTFILE",), "/certs/ca.crt", None, None),
+    ("HUB_HOST", "hub hostname", ("HUB_HOST",), "ap-mini.local", None, None),
+    ("HUB_IP", "hub address", ("HUB_IP",), "192.168.68.101", None, None),
+    ("BOARD_HOST", "board hostname", ("BOARD_HOST",), "esp32-panel.local", None, None),
+    ("BOARD_IP", "board address", ("BOARD_IP",), "192.168.68.123", None, None),
+    ("WEATHER_ENABLED", "weather poll", ("WEATHER_ENABLED",), "true", None, None),
+    ("WEATHER_LAT", "weather latitude", ("WEATHER_LAT",), "32.1663", None, None),
+    ("WEATHER_LON", "weather longitude", ("WEATHER_LON",), "34.8433", None, None),
+    ("WEATHER_LABEL", "weather label", ("WEATHER_LABEL",), "HERZLIYA", None, None),
+    ("WEATHER_TZ", "weather time zone", ("WEATHER_TZ",), "Asia/Jerusalem", None, None),
+    ("MONITOR_TZ", "clock time zone", ("MONITOR_TZ",), "Asia/Jerusalem", None, None),
+)
 
 
 def parse_env_file(path):
@@ -79,14 +133,14 @@ def parse_env_file(path):
     return values
 
 
-def resolve(env_name, fallback, environ, file_env):
+def resolve(env_name, fallback, environ, file_env, env_file_label):
     """First non-empty of: environment, secrets file, fallback file."""
     value = environ.get(env_name, "").strip()
     if value:
         return "environment", value
     value = (file_env.get(env_name) or "").strip()
     if value:
-        return str(DEFAULT_ENV_FILE).replace(str(pathlib.Path.home()), "~"), value
+        return env_file_label, value
     if fallback is not None:
         try:
             value = fallback.read_text(encoding="utf-8").strip()
@@ -95,6 +149,128 @@ def resolve(env_name, fallback, environ, file_env):
         if value:
             return str(fallback).replace(str(pathlib.Path.home()), "~"), value
     return None, ""
+
+
+def resolve_backend(
+    key, names, fallback, environ, file_env, existing, env_file_label, omlx_key
+):
+    """First non-empty of: environment, secrets file, key file, backend/.env.
+
+    Every alias is checked in the environment before any alias is read from the
+    secrets file, so a shell value always wins over the file regardless of the
+    alias spelling.
+    """
+    for name in names:
+        value = environ.get(name, "").strip()
+        if value:
+            return "environment", value
+    for name in names:
+        value = (file_env.get(name) or "").strip()
+        if value:
+            return env_file_label, value
+    if fallback == "omlx":
+        try:
+            value = omlx_key.read_text(encoding="utf-8").strip()
+        except OSError:
+            value = ""
+        if value:
+            return str(omlx_key).replace(str(pathlib.Path.home()), "~"), value
+    value = (existing.get(key) or "").strip()
+    if value:
+        return "backend/.env", value
+    return None, ""
+
+
+def backend_rows(environ, file_env, existing, env_file_label, omlx_key=None):
+    """Build the backend/.env rows, generating the two tokens when absent."""
+    if omlx_key is None:
+        omlx_key = OMLX_KEY
+    rows = []
+    for key, label, names, default, generator, fallback in BACKEND_MAPPING:
+        source, value = resolve_backend(
+            key, names, fallback, environ, file_env, existing, env_file_label,
+            omlx_key,
+        )
+        if not value:
+            if generator == "token":
+                value = secrets.token_urlsafe(32)
+                source = "generated"
+            else:
+                value = default or ""
+                source = "default" if value else "unset"
+        rows.append((key, label, value, source))
+    return rows
+
+
+class DotenvValueError(ValueError):
+    """A value cannot be represented safely in a dotenv file."""
+
+
+def dotenv_value(value):
+    r"""Render one dotenv value, choosing a quote style that parses back.
+
+    A lone single quote uses double quotes.  Without a single quote, ``#``,
+    ``"``, ``$`` or ``\`` use single quotes, which are literal in both compose
+    and python-dotenv.  A single quote combined with ``"``, ``\`` or ``$``, or
+    any value ending in ``\``, has no unambiguous spelling in both parsers, so
+    it is refused.  The error names the character, never the value.
+    """
+    if not value:
+        return ""
+    if "\n" in value or "\r" in value:
+        raise DotenvValueError("contains a newline")
+    if value.endswith("\\"):
+        raise DotenvValueError("ends with a backslash")
+    if "'" in value:
+        if '"' in value:
+            raise DotenvValueError(
+                "contains both a single and a double quote"
+            )
+        if "\\" in value:
+            raise DotenvValueError("contains a single quote and a backslash")
+        if "$" in value:
+            raise DotenvValueError("contains a single quote and a dollar sign")
+        return '"%s"' % value
+    if any(character in value for character in '#"$\\'):
+        # Single quotes keep compose from interpolating $ and stop a # starting
+        # a comment; they also make a backslash literal.  Spaces need no
+        # quoting in either dotenv dialect.
+        return "'%s'" % value
+    return value
+
+
+def render_backend_env(rows):
+    lines = [
+        "# Generated by tools/provision.py; mode 600. Do not commit.",
+        "# Rewritten on every run; edits are overwritten.",
+        "# Sources: the environment, ~/.config/esp32-s3-monitor/secrets.env,",
+        "# ~/.omlx/lan_api_key.txt and the previous backend/.env.",
+        "",
+    ]
+    lines.extend("%s=%s" % (key, dotenv_value(value)) for key, _l, value, _s in rows)
+    return "\n".join(lines) + "\n"
+
+
+def write_private(path, text):
+    """Atomically write a mode-600 file, creating its parent directory."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(prefix=".env.", dir=str(path.parent))
+    try:
+        os.fchmod(handle, 0o600)
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            handle = -1  # fdopen owns the descriptor now
+            stream.write(text)
+        os.replace(temporary, path)
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    finally:
+        if handle >= 0:
+            os.close(handle)
 
 
 def kconfig_string(value):
@@ -118,8 +294,8 @@ def current_value(text, symbol):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Write Home Assistant, camera dashboard and oMLX credentials, "
-                    "and the first-boot Wi-Fi seed, into sdkconfig.",
+        description="Write credentials into sdkconfig -- including the "
+                    "first-boot Wi-Fi seed -- and backend/.env.",
     )
     parser.add_argument("--check", action="store_true",
                         help="report what would change and write nothing")
@@ -127,7 +303,53 @@ def main():
                         help="secrets file to read (default: %(default)s)")
     parser.add_argument("--no-env-file", action="store_true",
                         help="ignore the secrets file, use only the environment")
+    parser.add_argument("--backend-only", action="store_true",
+                        help="write backend/.env only; sdkconfig is not needed")
+    parser.add_argument("--backend-env", default=str(BACKEND_ENV),
+                        help="backend dotenv path (default: %(default)s)")
     args = parser.parse_args()
+
+    env_file = pathlib.Path(args.env_file)
+    file_env = {} if args.no_env_file else parse_env_file(env_file)
+    env_file_label = str(env_file).replace(str(pathlib.Path.home()), "~")
+    backend_path = pathlib.Path(args.backend_env)
+    existing = parse_env_file(backend_path)
+    backend = backend_rows(os.environ, file_env, existing, env_file_label)
+
+    for key, label, value, _source in backend:
+        if "\n" in value or "\r" in value:
+            print("%s: value for %s contains a newline, refusing" % (key, label))
+            return 2
+        try:
+            dotenv_value(value)
+        except DotenvValueError as exc:
+            print("%s: value for %s cannot be written: %s" % (key, label, exc))
+            return 2
+
+    def unchanged(key, value):
+        return (existing.get(key) or "").strip() == value
+
+    changed = sum(1 for key, _l, value, _s in backend if not unchanged(key, value))
+    width = max(len(row[0]) for row in backend)
+    print("backend/.env: %s%s" % (backend_path, " (check only)" if args.check else ""))
+    for key, _label, value, source in backend:
+        if unchanged(key, value):
+            state = "same"
+        else:
+            state = "would set" if args.check else "set"
+        detail = "%d chars, %s" % (len(value), source) if value else source
+        print("  %-*s  %-9s %s" % (width, key, state, detail))
+
+    if args.check:
+        print("backend check only: %d key(s) would change, %d unchanged"
+              % (changed, len(backend) - changed))
+    else:
+        write_private(backend_path, render_backend_env(backend))
+        print("wrote %d key(s) into backend/.env, mode 600; %d unchanged"
+              % (changed, len(backend) - changed))
+
+    if args.backend_only:
+        return 0
 
     try:
         text = SDKCONFIG.read_text(encoding="utf-8")
@@ -136,13 +358,13 @@ def main():
         print("configure the project first: make build")
         return 2
 
-    file_env = {} if args.no_env_file else parse_env_file(pathlib.Path(args.env_file))
-
     original = text
     written = skipped = 0
     rows = []
     for env_name, symbol, label, fallback in MAPPING:
-        source, value = resolve(env_name, fallback, os.environ, file_env)
+        source, value = resolve(
+            env_name, fallback, os.environ, file_env, env_file_label
+        )
         if not value:
             skipped += 1
             have = current_value(text, symbol)
