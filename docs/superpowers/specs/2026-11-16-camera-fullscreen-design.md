@@ -66,8 +66,10 @@ four cameras; the full-screen view is for actually looking at one.
     12 and 14 px label as the metric detail's `CLOSE`;
   - the frame centred, `lv_image_set_scale(img, 523)` (752/368), using the
     tile's own `lv_image_dsc_t` and pixel buffer, with antialiasing on;
-  - a dark caption strip or corner badge repeats the camera name and state over
-    the picture, as the wall tiles do.
+  - the header carries the camera name and state; no caption strip or corner
+    badge is drawn over the picture, because the 315 px still below the (24, 24)
+    title would only repeat what the header already says, and the metric detail
+    reads the same way.
 - Refresh: after the existing frame copy, if the focused tile's `seq` changed
   the overlay image is invalidated. The badge follows `online`,
   `recording` and `has_frame` with the same rules as the tile. With no frame
