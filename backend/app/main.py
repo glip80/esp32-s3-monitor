@@ -11,12 +11,14 @@ from .routes import (
     actions_router,
     ai_router,
     cameras_router,
+    device_router,
     mac_router,
     state_router,
 )
 from .sessions import session_store
 from .settings import settings
 from .sources.ai import ai_source
+from .sources.board import BoardPoller, board_configured, board_source
 from .sources.cameras import (
     CameraPoller,
     CameraPrefetcher,
@@ -41,10 +43,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Start the source loops for as long as the app serves.
 
     Weather has defaults and runs unless ``WEATHER_ENABLED=false``. Home
-    Assistant, macmon and the cam-dashboard run only when their URL exists
-    (and, for Home Assistant, its token): an unconfigured hub (including every
-    test run, where the conftest blanks ``HASS_TOKEN``, ``MACMON_URL`` and
-    ``CAM_URL``) must not open a connection or leave a background task.
+    Assistant, macmon, the cam-dashboard and the board run only when their URL
+    exists (and, for Home Assistant and the board, their token): an
+    unconfigured hub (including every test run, where the conftest blanks
+    ``HASS_TOKEN``, ``MACMON_URL``, ``CAM_URL``, ``PANEL_BASE_URL`` and
+    ``PANEL_TOKEN``) must not open a connection or leave a background task.
 
     The camera stills get two loops: the overview poll fills the section on
     every tab, while the prefetch only fetches JPEGs when the panel last said
@@ -76,6 +79,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 CameraPrefetcher(camera_source).run(), name="camera-prefetcher"
             )
         )
+    if board_configured(settings):
+        tasks.append(
+            asyncio.create_task(BoardPoller(board_source).run(), name="board-poller")
+        )
     if settings.weather_enabled:
         tasks.append(
             asyncio.create_task(
@@ -96,6 +103,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await mac_source.aclose()
         await weather_source.aclose()
         await camera_source.aclose()
+        await board_source.aclose()
         await ai_source.aclose()
 
 
@@ -147,4 +155,5 @@ app.include_router(state_router)
 app.include_router(mac_router)
 app.include_router(actions_router)
 app.include_router(cameras_router)
+app.include_router(device_router)
 app.include_router(ai_router)

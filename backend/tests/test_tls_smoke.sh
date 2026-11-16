@@ -10,12 +10,14 @@ make certs
 cd backend
 
 # The test token, no upstream Home Assistant token, no macmon poll, no
-# cam-dashboard poll and no weather poll for this process only: the smoke must
-# not need egress.
+# cam-dashboard poll, no board poll and no weather poll for this process only:
+# the smoke must not need egress or a real board.
 export BACKEND_TOKEN=test-token
 export HASS_TOKEN=
 export MACMON_URL=
 export CAM_URL=
+export PANEL_BASE_URL=
+export PANEL_TOKEN=
 export WEATHER_ENABLED=false
 
 log=$(mktemp "${TMPDIR:-/tmp}/panel-hub-tls.XXXXXX")
