@@ -173,6 +173,7 @@ sim/build/sim --shot frame.ppm --frames 400 --preset 2
 sim/build/sim --shot chart.ppm --tap 675,330    # opens the weather detail view
 sim/build/sim --shot cams.ppm --preset 4        # cameras down, link up
 sim/build/sim --shot dev.ppm --tap 230,75 --tap 94,240   # devices tab, then Boiler off
+sim/build/sim --shot cam.ppm --tap 350,77 --tap 208,185  # cameras tab, first camera full-screen
 sips -s format png frame.ppm --out frame.png
 ```
 
@@ -285,7 +286,8 @@ model load.
   assets. The bars are driven by a deterministic spectrum in this version; the 512-point
   FFT in `bsp/audio_spectrum.c` is wired up with the voice work, when there is real PCM to
   feed it.
-- **Defaults:** `http://192.168.68.104:8088` (oMLX listens on 8088, not 8000) and
+- **Defaults:** no URL — `make provision` writes `ESP32_AI_URL` into
+  `MONITOR_AI_URL` (oMLX listens on 8088, not 8000); the model is
   `Qwen3.6-35B-A3B-OptiQ-4bit`. The key is `~/.omlx/lan_api_key.txt`; empty URL or key
   leaves the tab saying `OFFLINE - NO oMLX`.
 - Full protocol, memory budget and limits: [`docs/ai-chat.md`](docs/ai-chat.md).
@@ -306,6 +308,11 @@ away keeps its last frame dimmed.
 
 ![Cameras tab in the host simulator](docs/cameras-tab.png)
 
+Tap any tile to open that camera full-screen. The view keeps the wall's poll
+cadence and fills the panel from 368x154 to 752x315; `BACK` returns to the wall.
+
+![Full-screen camera view in the host simulator](docs/cameras-fullscreen.png)
+
 Stills are deliberate: four open MJPEG transcodes would cost the dashboard four
 ffmpeg processes on the camera feeds, and the panel cannot decode four 10 fps
 streams anyway. One request per camera per 15 s is about 110 KiB of PSRAM per
@@ -313,7 +320,7 @@ camera (decoded) plus the JPEG body.
 
 | Setting | Default |
 |---|---|
-| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.68.104:8099` |
+| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.68.101:8099` |
 | `MONITOR_CAM_USER` | empty — same as the dashboard `DASH_USER` |
 | `MONITOR_CAM_PASSWORD` | empty — same as `DASH_PASSWORD` |
 | `MONITOR_CAM_PERIOD_S` | `15` |
@@ -352,7 +359,7 @@ Then point the firmware at it and flash:
 
 ```sh
 # sdkconfig / make menuconfig
-CONFIG_MONITOR_MACMON_URL="http://192.168.68.104:9100/metrics.json"
+CONFIG_MONITOR_MACMON_URL="http://192.168.68.101:9100/metrics.json"
 ```
 
 The panel is a cache, not a request: sampling runs on its own tick, so the
@@ -381,6 +388,23 @@ either.
 ```sh
 make menuconfig     # Monitor dashboard ->
 ```
+
+Credentials do not have to be typed into `menuconfig` for every build. They live
+in a 0600 file outside the repository, `~/.config/esp32-s3-monitor/secrets.env`,
+which `~/.zshrc` sources, and `make provision` carries them into the gitignored
+`sdkconfig`:
+
+```sh
+make provision                  # write what is set, skip what is not
+make provision ARGS=--check     # report only: symbols and lengths, never values
+```
+
+It maps `ESP32_WIFI_SSID` / `ESP32_WIFI_PASSWORD` onto `MONITOR_WIFI_SSID` /
+`MONITOR_WIFI_PASSWORD`, `ESP32_HA_URL` / `HASS_TOKEN` onto `MONITOR_HA_URL` /
+`MONITOR_HA_TOKEN`, `ESP32_CAM_URL` / `ESP32_CAM_USER` / `ESP32_CAM_PASSWORD`
+onto `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD`, `ESP32_AI_URL`
+onto `MONITOR_AI_URL`, `ESP32_TZ` onto `MONITOR_TZ`, and reads the oMLX key from
+`~/.omlx/lan_api_key.txt` into `MONITOR_AI_KEY`. `sdkconfig.defaults` is never touched — it is committed.
 
 - `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — empty means offline.
 - `MONITOR_DASHBOARD_NAME` — the name in the panel header and the web page
@@ -522,8 +546,8 @@ I wifi: time synchronised: 2026-11-15 10:56:52 (TZ=UTC0)
 Known limits:
 
 - Wi-Fi credentials live in `sdkconfig` (gitignored) — set them with
-  `make menuconfig` under *Monitor dashboard*. They are never written to
-  `sdkconfig.defaults`.
+  `make menuconfig` under *Monitor dashboard* or `make provision`. They are never
+  written to `sdkconfig.defaults`.
 - The framebuffer dump holds the console for ~30 s and adds enough memory
   pressure that `DOUBLE_FULL` tear mode can fail to initialise; it is off by
   default and only for bring-up.

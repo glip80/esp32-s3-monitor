@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
@@ -491,14 +492,20 @@ esp_err_t ha_start(void)
         return ESP_OK;
     }
 
-    s_lock = xSemaphoreCreateMutex();
-    if (s_lock == NULL) {
-        return ESP_ERR_NO_MEM;
+    /* Both are compile-time Kconfig strings: say so once and stay quiet, like
+       remote, macpoll and cam, instead of polling an empty host forever. */
+    if (CONFIG_MONITOR_HA_URL[0] == '\0') {
+        ESP_LOGW(TAG, "no MONITOR_HA_URL: the devices tab stays empty");
+        return ESP_ERR_INVALID_STATE;
     }
-
     if (CONFIG_MONITOR_HA_TOKEN[0] == '\0') {
         ESP_LOGW(TAG, "no token in MONITOR_HA_TOKEN: the devices tab stays empty");
         return ESP_ERR_INVALID_STATE;
+    }
+
+    s_lock = xSemaphoreCreateMutex();
+    if (s_lock == NULL) {
+        return ESP_ERR_NO_MEM;
     }
 
     snprintf(s_ctx.base, sizeof(s_ctx.base), "%s", CONFIG_MONITOR_HA_URL);
@@ -518,7 +525,10 @@ esp_err_t ha_start(void)
     /* The cJSON hooks come from json_psram_init() at boot and this component
        must not install them again: a poll that is already running would be
        switched to a different allocator mid-parse. */
-    if (xTaskCreate(ha_task, "ha_poll", 8192, &s_ctx, 3, &s_task) != pdPASS) {
+    /* Stack in PSRAM: the parse target and the 192 KB body already are, and
+       internal RAM has to serve Wi-Fi, LVGL and the other pollers. */
+    if (xTaskCreateWithCaps(ha_task, "ha_poll", 8192, &s_ctx, 3, &s_task,
+                            MALLOC_CAP_SPIRAM) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     s_started = true;

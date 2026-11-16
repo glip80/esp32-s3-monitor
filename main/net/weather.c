@@ -9,6 +9,7 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
@@ -204,7 +205,10 @@ esp_err_t weather_start(void)
         return ESP_ERR_NO_MEM;
     }
 
-    if (xTaskCreate(weather_task, "weather", 8192, &ctx, 3, NULL) != pdPASS) {
+    /* Stack in PSRAM: this task blocks on sockets, and internal RAM is what
+       the display, Wi-Fi and LVGL need. cam_client and ai_chat do the same. */
+    if (xTaskCreateWithCaps(weather_task, "weather", 8192, &ctx, 3, NULL,
+                            MALLOC_CAP_SPIRAM) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
 
