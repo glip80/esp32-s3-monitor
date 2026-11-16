@@ -9,10 +9,11 @@ cd "$ROOT"
 make certs
 cd backend
 
-# The test token, no upstream Home Assistant token, and no weather poll for
-# this process only: the smoke must not need egress to Open-Meteo.
+# The test token, no upstream Home Assistant token, no macmon poll and no
+# weather poll for this process only: the smoke must not need egress.
 export BACKEND_TOKEN=test-token
 export HASS_TOKEN=
+export MACMON_URL=
 export WEATHER_ENABLED=false
 
 log=$(mktemp "${TMPDIR:-/tmp}/panel-hub-tls.XXXXXX")
