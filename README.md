@@ -101,8 +101,10 @@ N32R16-class module, not the N16R8 in the vendor BOM. Consequences baked into
 
 - `CONFIG_ESPTOOLPY_OCT_FLASH=y` + `FLASHMODE_OPI` + `FLASH_SAMPLE_MODE_DTR`, so
   the bootloader stops second-guessing the chip.
-- `CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y`. The image is still built for a 4 MB
-  partition, so ~28 MB of the flash is currently unallocated; see [Status](#status).
+- `CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y`. `partitions.csv` now uses the whole chip:
+  two 7.5 MiB OTA slots and a 16.9 MiB `storage` tail reserved for a future
+  log/asset store (defined, not mounted). `make layout-check` asserts the table
+  and the image fit; see [OTA layout](docs/ota.md).
 - `CONFIG_SPIRAM_MODE_OCT=y` stays correct for the 1.8 V PSRAM.
 
 esptool still writes the bootloader with `--flash_mode dout`; that is ESP-IDF's
@@ -594,9 +596,13 @@ snapshot inside its own timer callback.
   `lv_obj_set_scrollable`, `lv_obj_set_hidden`) that `ui_dashboard.c` and friends use, and
   the build died. `idf_component.yml` now pins the version, so a clean checkout does not
   depend on the gitignored `dependencies.lock`.
-- **32 MB flash, 4 MB partition.** `CONFIG_ESPTOOLPY_FLASHSIZE_32MB` matches the
-  chip; `partitions.csv` still allocates only the first 4 MB, so ~28 MB is unused
-  until the OTA layout is decided.
+- **32 MB flash, two 7.5 MiB OTA slots.** `CONFIG_ESPTOOLPY_FLASHSIZE_32MB`
+  matches the chip and `partitions.csv` now accounts for all of it: two equal
+  app slots, `otadata`, and a 16.9 MiB `storage` tail that is defined but not
+  mounted. `make layout-check` asserts the table (alignment, contiguity, slot
+  arithmetic, flash end) and that the image fills at most 75 % of a slot. Moving
+  a board from the old 4 MiB table needs one USB erase + flash — see
+  [OTA layout](docs/ota.md#migrating-from-the-4-mib-table).
 
 ## Status
 

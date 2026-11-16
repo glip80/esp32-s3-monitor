@@ -1,0 +1,108 @@
+layout 1.6.0 -- 32 MB partition table, OTA slots and the layout gate
+====================================================================
+
+Status
+------
+HOST-VERIFIED ONLY. No board was attached when this task was written
+(2026-11-16), so the erase/re-provision and the two OTA pushes in "Board
+sequence" are recorded as the exact procedure and NOT YET RUN. Fill the
+measured values at the bottom from the first board session. `make erase` and
+`make flash` were deliberately not run from this worktree.
+
+What changed
+------------
+`partitions.csv` moved from two 4 MiB slots (table ended at 0x820000, ~24 MB
+unallocated) to the DeskHUD table for the same silicon: two 7.5 MiB OTA slots
+and a 16.9 MiB `storage` tail, ending exactly at 0x2000000. This is a table
+migration, so it needs one USB erase + flash; OTA cannot deliver a partition
+table.
+
+Table, from `build/partition_table/partition-table.bin`
+-------------------------------------------------------
+
+  # Name, Type, SubType, Offset,   Size,   Flags
+  nvs,      data, nvs,     0x9000,   0x6000,
+  otadata,  data, ota,     0xf000,   0x2000,
+  phy_init, data, phy,     0x11000,  0x1000,
+  ota_0,    app,  ota_0,   0x20000,  0x780000,
+  ota_1,    app,  ota_1,   0x7a0000, 0x780000,
+  storage,  data, spiffs,  0xf20000, 0x10e0000,
+
+  slot               0x780000 = 7,864,320 B = 7680 KiB = 7.5 MiB
+  storage            0x10e0000 = 17,694,720 B = 17,280 KiB = 16.875 MiB
+  flash end          0x2000000 = 33,554,432 B = 32 MiB
+  app image          0x1aa2b0  = 1,745,584 B (from make build)
+  fill               22.2 % of a slot (1,745,584 / 7,864,320)
+  free in a slot     6,118,736 B (78 %)
+
+App alignment: `phy_init` ends at 0x12000 and `ota_0` starts at 0x20000. The
+0xE000 pad is the 64 KiB app-mapping alignment, not a hole; the checker allows
+exactly that gap and rejects any other.
+
+The gate
+--------
+`python3 tools/check_layout.py --assert` (or `make layout-check`, host only, no
+ESP-IDF, no board) prints one JSON line:
+
+  {"slot_kb":7680,"app_bytes":1745584,"fill_pct":22.2,"end":"0x2000000","flash":"0x2000000","verdict":"pass"}
+
+Exit 0. The old 4 MiB table under the same bare command fails one check
+(`table ends at 0x820000, flash size is 0x2000000`), which is the 32 MB rule;
+with `--flash 0x820000` it passes, which is how the checker was validated before
+the migration. A deliberate `ota_1` offset of 0x410000 fails with
+`ota_1: offset 0x410000 overlaps ota_0, which ends at 0x420000`.
+
+Board sequence (DEFERRED -- run on the next board session)
+----------------------------------------------------------
+
+Cost: one `make erase` (whole 32 MB chip), one `make flash`, and the Wi-Fi
+credential re-entered once on the console. NVS is wiped, so the credential and
+every setting stored there are gone; the board boots offline until `wifi` runs.
+There is no OTA path across this change and no way to preserve NVS without a
+flash backup.
+
+  make erase && make flash
+  wifi <ssid> <pass>
+  reboot
+
+  curl -s http://esp32-panel.local/api/metrics | jq '{slot_kb,partition,next_partition}'
+  # expected: {"slot_kb":7680,"partition":"ota_0","next_partition":"ota_1"}
+
+This is plain HTTP on CONFIG_MONITOR_HTTP_PORT; the firmware HTTPS task lands
+after this one. Swap to `--cacert ... https://esp32-panel.local` once it does.
+
+Then push one image over `/update` and confirm the slots alternate:
+
+  curl --data-binary @build/esp32_s3_monitor.bin http://esp32-panel.local/update
+  # after reboot: partition ota_1, next_partition ota_0
+  curl --data-binary @build/esp32_s3_monitor.bin http://esp32-panel.local/update
+  # after reboot: partition ota_0, next_partition ota_1
+
+Rollback drill (deferred, same session)
+---------------------------------------
+Build with `CONFIG_MONITOR_BOOT_CRASH=y`, push it with
+`curl --data-binary @build/esp32_s3_monitor.bin http://esp32-panel.local/update`,
+wait for the reboot loop. Expected: the bootloader reverts to the previous slot,
+the board is reachable again, and the serial log shows the rollback. Rebuild
+without the flag and push the good image back.
+
+Measured on the board
+---------------------
+NOT MEASURED YET (no board attached):
+
+  make erase result:                  ___________
+  make flash result:                  ___________
+  wifi <ssid> <pass> -> IP:           ___________
+  /api/metrics after migration:       slot_kb ____  partition ______  next ______
+  after first push:                   partition ______  next ______
+  after second push:                  partition ______  next ______
+  rollback drill (CONFIG_MONITOR_BOOT_CRASH):  ___________
+  free space report (idf.py size):    ___________
+
+Rollback to the 4 MiB table
+---------------------------
+`git checkout <prev> -- partitions.csv`, `make build`, then `make erase &&
+make flash` with the 1.5.x image; re-enter Wi-Fi. The old image does not
+understand `storage`, and mixing the old app with the new table puts `ota_1` at
+an offset it does not expect, so the supported rollback restores the table and
+the image together, and only with a deliberate erase.
