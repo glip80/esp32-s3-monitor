@@ -1,6 +1,7 @@
 #include "ui_cameras.h"
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -22,6 +23,12 @@ static const char *TAG = "ui_cameras";
 _Static_assert(TILE_W == CAM_FRAME_W, "camera tile width must match CAM_FRAME_W");
 _Static_assert(TILE_H == CAM_FRAME_H, "camera tile height must match CAM_FRAME_H");
 
+/* The full-screen view stretches the same still to the body width, which is the
+   largest it goes without a second PSRAM buffer per camera. */
+#define DETAIL_W UI_BODY_W
+#define DETAIL_H ((CAM_FRAME_H * DETAIL_W + CAM_FRAME_W / 2) / CAM_FRAME_W)
+_Static_assert(DETAIL_W == 752 && DETAIL_H == 315, "detail image must fill the body width");
+
 typedef struct {
     lv_obj_t *tile;
     lv_obj_t *img;
@@ -41,6 +48,17 @@ static cam_tile_t s_tiles[CAM_MAX_CAMERAS];
 static uint32_t s_signature;
 static int s_count;
 
+/* The full-screen view is a child of the screen, not of the page, so it covers
+   the header, the tab strip and the footer as well as the wall. */
+static int s_detail_index = -1;
+static lv_obj_t *s_detail;
+static lv_obj_t *s_detail_frame;
+static lv_obj_t *s_detail_img;
+static lv_obj_t *s_detail_glyph;
+static lv_obj_t *s_detail_note;
+static lv_obj_t *s_detail_state;
+static uint32_t s_detail_seq;
+
 static uint32_t hash_name(uint32_t hash, const char *text)
 {
     for (const char *p = text; p != NULL && *p != '\0'; p++) {
@@ -54,6 +72,212 @@ static void set_hidden(lv_obj_t *obj, bool hidden)
     if (obj != NULL) {
         lv_obj_set_hidden(obj, hidden);
     }
+}
+
+/* One badge rule for the wall and the full-screen view: recording wins while the
+   camera is reachable, an unreachable camera is OFFLINE even if it was recording,
+   a reachable camera without a frame is WAIT, everything else is LIVE. */
+static void state_badge(bool online, bool recording, bool has_frame,
+                        const char **text, lv_color_t *color)
+{
+    if (!online) {
+        *text = "OFFLINE";
+        *color = UI_MUTED;
+    } else if (recording) {
+        *text = "REC";
+        *color = UI_ERR;
+    } else if (!has_frame) {
+        *text = "WAIT";
+        *color = UI_WARN;
+    } else {
+        *text = "LIVE";
+        *color = UI_OK;
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Full-screen view                                                           */
+/* ------------------------------------------------------------------------- */
+static void close_detail(void)
+{
+    if (s_detail != NULL) {
+        lv_obj_delete(s_detail);
+    }
+    s_detail = NULL;
+    s_detail_frame = NULL;
+    s_detail_img = NULL;
+    s_detail_glyph = NULL;
+    s_detail_note = NULL;
+    s_detail_state = NULL;
+    s_detail_index = -1;
+    s_detail_seq = 0;
+}
+
+static void on_back_clicked(lv_event_t *e)
+{
+    (void)e;
+    close_detail();
+}
+
+/* Read the open camera under the client lock and repaint the overlay from the
+   same inputs as its tile, so a camera that drops while open says so. */
+static void detail_sync(void)
+{
+    if (s_detail == NULL) {
+        return;
+    }
+
+    const int index = s_detail_index;
+    cam_info_t info;
+    bool dashboard = false;
+    bool valid = false;
+
+    cam_lock();
+    const int n = cam_count();
+    dashboard = cam_online();
+    if (index >= 0 && index < n && index < s_count) {
+        info = cam_infos()[index];
+        valid = true;
+    }
+    cam_unlock();
+
+    if (!valid) {
+        close_detail();
+        return;
+    }
+
+    const bool online = info.online && dashboard;
+    const bool live = online && s_tiles[index].has_frame;
+    const char *text = NULL;
+    lv_color_t color = UI_MUTED;
+
+    state_badge(online, info.recording, s_tiles[index].has_frame, &text, &color);
+
+    lv_label_set_text(s_detail_state, text);
+    lv_obj_set_style_text_color(s_detail_state, color, 0);
+    lv_obj_set_style_opa(s_detail_img, online ? LV_OPA_COVER : LV_OPA_30, 0);
+    set_hidden(s_detail_glyph, live);
+    set_hidden(s_detail_note, live);
+    if (!live) {
+        lv_label_set_text(s_detail_note, online ? "CONNECTING" : "NO SIGNAL");
+    }
+    if (s_tiles[index].seq != s_detail_seq) {
+        lv_obj_invalidate(s_detail_img);
+        s_detail_seq = s_tiles[index].seq;
+    }
+}
+
+static void open_detail(int index)
+{
+    if (index < 0 || index >= s_count) {
+        return;
+    }
+    cam_tile_t *t = &s_tiles[index];
+    if (t->tile == NULL || t->pixels == NULL) {
+        return;
+    }
+
+    close_detail();
+    s_detail_index = index;
+
+    /* The overlay outlives the snapshot the wall was built from. */
+    char name[CAM_NAME_LEN] = "";
+    cam_lock();
+    if (index < cam_count()) {
+        snprintf(name, sizeof(name), "%s", cam_infos()[index].name);
+    }
+    cam_unlock();
+
+    s_detail = lv_obj_create(lv_screen_active());
+    lv_obj_remove_style_all(s_detail);
+    lv_obj_set_size(s_detail, BSP_LCD_H_RES, BSP_LCD_V_RES);
+    lv_obj_set_pos(s_detail, 0, 0);
+    lv_obj_set_style_bg_color(s_detail, UI_BG, 0);
+    lv_obj_set_style_bg_grad_color(s_detail, UI_BG_TOP, 0);
+    lv_obj_set_style_bg_grad_dir(s_detail, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(s_detail, LV_OPA_COVER, 0);
+    lv_obj_set_scrollable(s_detail, false);
+    /* Absorb every tap that misses a child, so a press on the background can
+       never reach the wall or the tab strip underneath. */
+    lv_obj_set_clickable(s_detail, true);
+
+    lv_obj_t *title = lv_label_create(s_detail);
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(title, UI_TEXT, 0);
+    lv_obj_set_width(title, BSP_LCD_H_RES - 2 * UI_MARGIN - 128);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+    lv_label_set_text(title, name);
+    lv_obj_set_pos(title, UI_MARGIN, UI_MARGIN);
+
+    s_detail_state = lv_label_create(s_detail);
+    lv_obj_set_style_text_font(s_detail_state, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_letter_space(s_detail_state, 1, 0);
+    lv_label_set_text(s_detail_state, "");
+    lv_obj_set_pos(s_detail_state, UI_MARGIN, UI_MARGIN + 34);
+
+    lv_obj_t *back = lv_button_create(s_detail);
+    lv_obj_set_size(back, 104, 40);
+    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -UI_MARGIN, UI_MARGIN);
+    lv_obj_set_style_bg_color(back, UI_CARD, 0);
+    lv_obj_set_style_bg_opa(back, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(back, 1, 0);
+    lv_obj_set_style_border_color(back, UI_LINE, 0);
+    lv_obj_set_style_radius(back, 12, 0);
+    lv_obj_set_style_shadow_width(back, 0, 0);
+    lv_obj_add_event_cb(back, on_back_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *back_label = lv_label_create(back);
+    lv_label_set_text(back_label, "BACK");
+    lv_obj_set_style_text_font(back_label, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(back_label, UI_TEXT, 0);
+    lv_obj_set_style_text_letter_space(back_label, 1, 0);
+    lv_obj_center(back_label);
+
+    /* The frame clips the picture to its rounded corners and draws nothing of
+       its own. The image is one pixel oversized on every side because
+       LV_IMAGE_ALIGN_STRETCH truncates the scale, which otherwise left a gap
+       against the right and bottom edges; the clip trims the overflow. */
+    s_detail_frame = lv_obj_create(s_detail);
+    lv_obj_remove_style_all(s_detail_frame);
+    lv_obj_set_size(s_detail_frame, DETAIL_W, DETAIL_H);
+    lv_obj_align(s_detail_frame, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_pad_all(s_detail_frame, 0, 0);
+    lv_obj_set_scrollable(s_detail_frame, false);
+    lv_obj_set_style_radius(s_detail_frame, 16, 0);
+    lv_obj_set_style_clip_corner(s_detail_frame, true, 0);
+
+    s_detail_img = lv_image_create(s_detail_frame);
+    lv_image_set_src(s_detail_img, &t->dsc);
+    lv_obj_set_size(s_detail_img, DETAIL_W + 2, DETAIL_H + 2);
+    lv_obj_set_pos(s_detail_img, -1, -1);
+    lv_image_set_inner_align(s_detail_img, LV_IMAGE_ALIGN_STRETCH);
+    lv_image_set_antialias(s_detail_img, true);
+
+    /* Drawn after the picture, so the 1 px ring is uniform on all four sides
+       instead of being covered by the image. */
+    lv_obj_t *outline = lv_obj_create(s_detail);
+    lv_obj_remove_style_all(outline);
+    lv_obj_set_size(outline, DETAIL_W, DETAIL_H);
+    lv_obj_align(outline, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_radius(outline, 16, 0);
+    lv_obj_set_style_border_width(outline, 1, 0);
+    lv_obj_set_style_border_color(outline, UI_LINE, 0);
+    lv_obj_set_clickable(outline, false);
+
+    s_detail_glyph = ui_icon_create(s_detail, UI_ICON_CAMERA, 64, UI_MUTED);
+    lv_obj_align(s_detail_glyph, LV_ALIGN_CENTER, 0, -10);
+
+    s_detail_note = lv_label_create(s_detail);
+    lv_obj_set_style_text_font(s_detail_note, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(s_detail_note, UI_MUTED, 0);
+    lv_label_set_text(s_detail_note, "NO SIGNAL");
+    lv_obj_align(s_detail_note, LV_ALIGN_CENTER, 0, 48);
+
+    detail_sync();
+}
+
+static void on_tile_clicked(lv_event_t *e)
+{
+    open_detail((int)(intptr_t)lv_event_get_user_data(e));
 }
 
 /* ------------------------------------------------------------------------- */
@@ -125,6 +349,17 @@ static void tile_create(int index, const cam_info_t *info)
     lv_label_set_text(t->badge, "WAIT");
     lv_obj_align(t->badge, LV_ALIGN_BOTTOM_RIGHT, -10,
                  -(SCRIM_H - lv_font_get_line_height(&lv_font_montserrat_12)) / 2 - 1);
+
+    /* The tile owns the tap. Every child that would take it first is disabled,
+       so a press on the picture, the scrim or a label opens the camera. */
+    lv_obj_set_clickable(t->tile, true);
+    lv_obj_add_event_cb(t->tile, on_tile_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)index);
+    lv_obj_set_clickable(t->img, false);
+    lv_obj_set_clickable(t->glyph, false);
+    lv_obj_set_clickable(t->note, false);
+    lv_obj_set_clickable(scrim, false);
+    lv_obj_set_clickable(t->name, false);
+    lv_obj_set_clickable(t->badge, false);
 }
 
 static void show_empty(const char *title, const char *hint)
@@ -150,6 +385,7 @@ static void show_empty(const char *title, const char *hint)
 
 static void rebuild(const cam_info_t *infos, int n)
 {
+    close_detail();
     lv_obj_clean(s_grid);
     for (int i = 0; i < CAM_MAX_CAMERAS; i++) {
         if (s_tiles[i].pixels != NULL) {
@@ -238,20 +474,10 @@ void ui_cameras_refresh(void)
 
         const bool online = infos[i].online && dashboard;
         const bool live = online && t->has_frame;
-        const bool waiting = online && !t->has_frame;
-        const char *text = "LIVE";
-        lv_color_t color = UI_OK;
+        const char *text = NULL;
+        lv_color_t color = UI_MUTED;
 
-        if (infos[i].recording && online) {
-            text = "REC";
-            color = UI_ERR;
-        } else if (!online) {
-            text = "OFFLINE";
-            color = UI_MUTED;
-        } else if (waiting) {
-            text = "WAIT";
-            color = UI_WARN;
-        }
+        state_badge(online, infos[i].recording, t->has_frame, &text, &color);
 
         lv_label_set_text(t->badge, text);
         lv_obj_set_style_text_color(t->badge, color, 0);
@@ -261,6 +487,10 @@ void ui_cameras_refresh(void)
         if (!live) {
             lv_label_set_text(t->note, online ? "CONNECTING" : "NO SIGNAL");
         }
+    }
+
+    if (s_detail != NULL) {
+        detail_sync();
     }
 }
 

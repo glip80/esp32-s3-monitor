@@ -173,6 +173,7 @@ sim/build/sim --shot frame.ppm --frames 400 --preset 2
 sim/build/sim --shot chart.ppm --tap 675,330    # opens the weather detail view
 sim/build/sim --shot cams.ppm --preset 4        # cameras down, link up
 sim/build/sim --shot dev.ppm --tap 230,75 --tap 94,240   # devices tab, then Boiler off
+sim/build/sim --shot cam.ppm --tap 350,77 --tap 208,185  # cameras tab, first camera full-screen
 sips -s format png frame.ppm --out frame.png
 ```
 
@@ -306,6 +307,11 @@ shows a camera glyph and `NO SIGNAL`, and a camera that was live but has gone
 away keeps its last frame dimmed.
 
 ![Cameras tab in the host simulator](docs/cameras-tab.png)
+
+Tap any tile to open that camera full-screen. The view keeps the wall's poll
+cadence and fills the panel from 368x154 to 752x315; `BACK` returns to the wall.
+
+![Full-screen camera view in the host simulator](docs/cameras-fullscreen.png)
 
 Stills are deliberate: four open MJPEG transcodes would cost the dashboard four
 ffmpeg processes on the camera feeds, and the panel cannot decode four 10 fps
