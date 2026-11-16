@@ -37,7 +37,8 @@ Assistant instance or a failed poll can never block or corrupt a frame.
   │ sampler_task    (1 s)        │            │ on_refresh_timer (500 ms) │
   │ remote_task     (5 s)        │  mutexed   │   copy → render           │
   │ weather_task    (900 s)      │ ─────────► │ ui_devices_refresh()      │
-  │ ha_task         (30 s)       │ snapshots  │ ui_weather_refresh()      │
+  │ ha_task         (30 s)       │ snapshots  │ ui_sources_refresh()      │
+  │ cam_poll        (15 s)       │            │ ui_weather_refresh()      │
   │ ui_actions ── POST ─────────►│            │ update_detail()           │
   └──────────────────────────────┘            └───────────────────────────┘
 ```
@@ -73,7 +74,7 @@ score (how tightly the members call each other), not a quality metric.
 
 | Area | Symbols | Cohesion | Files | Responsibility |
 |---|---:|---:|---|---|
-| **Ui** | 59 | 84 % | `main/ui/*` | LVGL widget tree, theme, icon vocabulary, card → detail navigation, device tiles |
+| **Ui** | 59 | 84 % | `main/ui/*` | LVGL widget tree, theme, icon vocabulary, the dashboard grid, card → tab and card → detail navigation |
 | **Bsp** | 31 | 93 % | `main/bsp/*` | Pin map, CH422G expander, RGB panel + GT911 + adapter, I²C bus discovery |
 | **Net** | 24 | 100 % | `main/net/*` | Wi-Fi/SNTP, Open-Meteo, Home Assistant, optional JSON poller, HTTP + OTA |
 | **Sim** | 18 | 83 % | `sim/*` | Host build: SDL/headless backends, fake data, ESP-IDF stand-ins |
@@ -86,15 +87,39 @@ score (how tightly the members call each other), not a quality metric.
 |---|---|
 | `ui_theme.h` | Colours, margins, the 800×480 grid constants |
 | `ui_icons.c` | Every glyph (card and device) drawn from LVGL primitives — no image assets in flash |
-| `ui_dashboard.c` | Header (name, clock, link dot), tabs, six metric cards, footer, detail chart, the 500 ms refresh timer |
+| `ui_dashboard.c` | Header (name, clock, link dot), tab strip, the weather and Wi-Fi cards, footer with the SYS line, RSSI detail chart, the 500 ms refresh timer |
+| `ui_sources.c` | The four summary cards — cameras, devices, Mac, AI — one read-and-print per feed, each under that store's own lock |
 | `ui_weather.c` | Weather card + 24 h temperature detail |
 | `ui_devices.c` | Grid of square device tiles, per-kind colour/glyph, action buttons |
 | `lv_mem_psram.c` | `LV_USE_CUSTOM_MALLOC` hooks into PSRAM, with internal-RAM fallback |
 
-`ui_dashboard_create()` is the only entry point. It builds the tree, then registers
-`on_refresh_timer` (500 ms) — the single place in the firmware that reads snapshots and
-writes widgets. Its branch decides *what* is on screen: devices tab → `ui_devices_refresh()`,
-otherwise cards + `ui_weather_refresh()`, plus `update_detail()` when the detail overlay is up.
+`ui_dashboard_create()` is the only entry point. It builds the tree — header, tab strip,
+row 0 (weather, Wi-Fi, cameras), row 1 (devices, Mac, AI), the three tab pages, footer —
+then registers `on_refresh_timer` (500 ms) — the single place in the firmware that reads
+snapshots and writes widgets. Its branch decides *what* is on screen: devices tab →
+`ui_devices_refresh()`, cameras → `ui_cameras_refresh()`, AI → `ui_ai_refresh()`, Mac →
+`ui_mac_refresh()`, otherwise the dashboard: `update_header()`, `update_cards()` (the Wi-Fi
+card), `ui_sources_refresh()` and `ui_weather_refresh()`, plus `update_detail()` while the
+detail overlay is up.
+
+Four of the six cards are summaries, not readings: `ui_sources.c` reads the camera, Home
+Assistant, Mac and AI stores and prints one line per feed. A tap is navigation only —
+`ui_dashboard_set_tab()` with an id from the `ui_tab_t` enum, so a card and the strip it
+names cannot drift apart. The four cards add no task, no socket and no internal-RAM buffer:
+the cards are LVGL objects in the PSRAM heap, and every number they show is already
+published by a module below.
+
+The four numbers they displaced left the grid. SoC temperature, free heap and uptime share
+one muted footer line — `SYS 47°C 26K 0D`, amber at 65 °C, formatted in `update_header()`
+from the snapshot it is already holding, one field at a time so `--°C` cannot hide the heap
+figure. Free PSRAM is API-only: `/api/metrics` still reports it, the panel does not.
+
+Text rules apply to both kinds of card. Sub-lines are `LV_LABEL_LONG_MODE_DOTS` on a fixed
+one-line height, so a device list or a reply clips with dots instead of wrapping under the
+icon. Every UI string is ASCII, because the Montserrat faces in the image carry 0x20–0x7F:
+the Mac card writes two spaces where a middle dot (`U+00B7`) would go, the AI sub-line stops
+at the first byte outside printable ASCII, and the footer's degree sign is a `\u00b0`
+escape so the C source stays ASCII as well.
 
 ### Bsp — `main/bsp/`
 
@@ -156,7 +181,7 @@ pieces: the RGB panel, GT911, adapter lock, clock, network modules and project h
 |---|---|
 | `make sim` | 800×480 SDL window, mouse is the finger; keys `0`–`3` preset, `w` link, `Space` freeze |
 | `make sim-shot` | One deterministic frame → `sim/build/sim-shot.ppm` |
-| `make sim-check` | Byte-identical reruns, 4 distinct scenarios, tap opens weather detail, device action round-trips |
+| `make sim-check` | Byte-identical reruns, 4 distinct scenarios, tap opens weather detail, each feed card lands on its tab, device action round-trips |
 
 The rule of thumb in `README.md` is the boundary of this area: a change under `main/ui/`
 belongs in the simulator; a change under `main/bsp/` or `main/net/` needs the board (or
@@ -292,11 +317,12 @@ are short and wide (one timer fanning out to many widgets), not deep.
 ```
 
 The cold-start path. `app_main` calls `ui_dashboard_create()` once, which takes the
-adapter lock and builds header → tab bar → six cards (`create_card` per metric, label
-casing normalised by `to_upper`; the weather card takes the unused `METRIC_REMOTE` slot) →
-devices page → footer → initial tab, then registers the 500 ms timer. `main.c` waits 150 ms
-for one render before enabling the backlight, so the first visible frame is never
-uninitialised PSRAM.
+adapter lock and builds header → tab bar → the dashboard grid, row 0 weather / Wi-Fi /
+cameras and row 1 devices / Mac / AI (`create_card` for the single metric card, the four
+summaries from `ui_sources_create`, label casing normalised by `to_upper`) → the three tab
+pages → footer → initial tab, then registers the 500 ms timer. `main.c` waits 150 ms for
+one render before enabling the backlight, so the first visible frame is never uninitialised
+PSRAM.
 
 ### 2. Icon vocabulary — `Ui_icon_create → Strip` (5 steps, cross-community)
 
@@ -383,11 +409,13 @@ sequenceDiagram
     participant M as metrics store
     participant H as ha store
     participant W as weather store
+    participant F as cam · mac · ai stores
     participant L as LVGL widgets
 
     T->>M: monitor_metrics_lock()
     M-->>T: snapshot (copy)
     T->>L: update_header / update_cards
+    Note right of L: the SYS footer line is formatted here,<br/>from this snapshot
     T->>M: unlock()
     alt devices tab
         T->>H: ui_devices_refresh() → ha_lock()
@@ -395,6 +423,9 @@ sequenceDiagram
         T->>L: rebuild the grid only if the state hash changed
         T->>H: ha_unlock()
     else dashboard tab
+        T->>F: ui_sources_refresh() (1 Hz) → one lock per card
+        F-->>T: counts, CPU/GPU/mem, AI state
+        T->>L: four sub-lines, only where the text changed
         T->>W: ui_weather_refresh() → lock, copy weather_data_t, unlock
         W-->>T: weather_data_t
         T->>L: card update (temp, condition, humidity, wind)
@@ -403,6 +434,12 @@ sequenceDiagram
         T->>L: update_detail() (history ring / 24 h forecast)
     end
 ```
+
+`ui_sources_refresh()` runs after the metrics lock is released, throttles itself to 1 Hz
+off `lv_tick_get()`, and takes the camera, Home Assistant, Mac and AI locks one at a time —
+never two at once, never across a paint, and it writes a label only when the string really
+changed. That is why a stale feed costs one card rather than a frame: the count it last saw
+stays on screen, muted, while the other three cards keep updating.
 
 ---
 

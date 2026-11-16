@@ -14,26 +14,74 @@ LVGL 9.
 
 ## What it does
 
-- Five tabs on the 800×480 panel. **Dashboard** carries six live cards — SoC
-  temperature, free internal heap, free PSRAM, Wi-Fi RSSI, uptime and the
-  Herzliya weather. **Devices** is a grid of square tiles, one per Home
-  Assistant device: the active half is lit, idle entities are dimmed and
-  offline ones are greyed with `NO DATA`. **Cameras** is a 2×2 wall of stills
-  from the cam-dashboard service, refreshed every 15 s with a `LIVE`, `REC` or
-  `OFFLINE` badge per tile. **Mac** is a btop-style view of the machine next to
-  the board. **AI** is a chat with a local oMLX server beside a HUD orb that
-  takes the emotion of the reply — see [AI chat](#ai-chat).
+- Five tabs on the 800×480 panel. **Dashboard** is a 2×3 grid: the Herzliya
+  weather and the Wi-Fi signal, then four cards that summarise feeds the panel
+  already polls — cameras, home devices, the Mac and the assistant. **Devices**
+  is a grid of square tiles, one per Home Assistant device: the active half is
+  lit, idle entities are dimmed and offline ones are greyed with `NO DATA`.
+  **Cameras** is a 2×2 wall of stills from the cam-dashboard service, refreshed
+  every 15 s with a `LIVE`, `REC` or `OFFLINE` badge per tile. **Mac** is a
+  btop-style view of the machine next to the board. **AI** is a chat with a local
+  oMLX server beside a HUD orb that takes the emotion of the reply — see
+  [AI chat](#ai-chat).
 - Each tile is a button with the glyph for its kind and the action that flips
   its state: `TURN OFF` / `TURN ON`, `LOCK` / `UNLOCK`, `PAUSE` / `PLAY`, and
   for a cover three square buttons — open, stop, close. A door or motion
   sensor has nothing to actuate and reads `STATUS`.
 - Header: the configured dashboard name, and the clock on the right with the
-  link dot beside it. Footer: the board's IP on the left and
-  `v1.5.0 · ota_0 · ESP-IDF v5.5.6` on the right.
-- Tap any metric card for the last 60 samples as a line chart with min/avg/max;
-  tap the weather card for the next 24 hours of temperature.
+  link dot beside it. Footer: the board's IP on the left, `SYS 47°C 26K 0D`
+  centred — SoC temperature, free internal heap in KiB and whole days of uptime,
+  amber from 65 °C — and `v1.6.0` plus the commit count on the right.
+- Tap the Wi-Fi card for the last 60 samples of RSSI as a line chart with
+  min/avg/max, and the weather card for the next 24 hours of temperature. The
+  four summary cards open the tab they summarise instead — see
+  [Dashboard](#dashboard).
 - Works offline: with no Wi-Fi credentials it runs as a local instrument panel,
   and without a Home Assistant token the devices tab says so and stays empty.
+
+## Dashboard
+
+Six cards in two rows of three, with the footer line underneath.
+
+| Row | Cards |
+|---|---|
+| 0 | weather · Wi-Fi signal · CAMERAS |
+| 1 | DEVICES · MAC · AI |
+
+The weather and the Wi-Fi signal are the two readings left on the panel, and
+both still open a detail view: the next 24 h of temperature, and the last 60
+samples of RSSI with min/avg/max. The other four are summaries, and a tap on one
+is a shortcut to the tab it summarises — the hint at the right end of the tab
+row reads `TAP TO OPEN`.
+
+![Dashboard tab in the host simulator](docs/baseline/dashboard.png)
+
+- **CAMERAS** — online over total beside `LIVE`, green only while the feed is
+  fresh and a camera is online. The sub-line is the poll age (`3S AGO`),
+  `OFFLINE` when the feed is stale, and `WAITING` or `NO CAMERAS` while the
+  client is configured but has no list yet, or is not configured at all.
+- **DEVICES** — how many devices are active, beside `ACTIVE`. The sub-line lists
+  up to three active names, comma-separated and clipped with dots; `HA OFFLINE`
+  when the states feed is stale, `ALL QUIET` when nothing is active.
+- **MAC** — CPU percent beside `% CPU`, with `GPU 22%  MEM 54%` underneath. The
+  card label is the Mac's host name uppercased (`AP-MINI`) while it fits,
+  otherwise `MAC`; a poller with no fresh sample gives `--` / `NO MAC FEED`.
+- **AI** — one state word at the card's large size: `READY`, `READY?`
+  (configured, but no successful turn yet), `THINKING`, `STREAM`, `ERROR` or
+  `OFFLINE`. The sub-line is the elapsed `7S` while a turn runs, else the first
+  ~30 printable ASCII characters of the last reply, uppercased, else
+  `NO TURNS YET`.
+
+Each card copies its own store under that store's lock once a second and writes
+a label only when the text changed, so a dead Mac or a stalled camera poll
+changes its own card and nothing else.
+
+Four numbers left the grid. Three of them — SoC temperature, free internal heap
+in KiB and whole days of uptime — now share one muted footer line, centred
+between the IP address and the build string: `SYS 47°C 26K 0D`. It turns amber
+at 65 °C, and each field degrades on its own (`--°C`, `--K`, `--D`), so a dead
+temperature sensor cannot hide the heap figure. The fourth, free PSRAM, is no
+longer on the panel at all; it is still in `/api/metrics`.
 
 ## Hardware facts
 
@@ -152,8 +200,8 @@ make sim-check      # determinism, four scenarios, and the tap path
 `sim/` compiles the real `main/ui/*.c` against the same LVGL 9.6 tree the
 firmware links (`managed_components/lvgl__lvgl`), with `sim/lv_conf.h` matching
 the panel's 16-bit color, montserrat 12–40 and flex/grid settings. Layout,
-styles, fonts, timers and the card → detail-chart path are the firmware's own
-code. Replaced: the RGB panel, the GT911, the data sources, the adapter lock,
+styles, fonts, timers and the card → tab and card → detail-chart paths are the
+firmware's own code. Replaced: the RGB panel, the GT911, the data sources, the adapter lock,
 the clock and the project headers (`board_geometry.h` is shared, the rest are
 stand-ins in `sim/include`).
 
@@ -171,7 +219,7 @@ Headless options, useful in a script or a diff:
 
 ```sh
 sim/build/sim --shot frame.ppm --frames 400 --preset 2
-sim/build/sim --shot chart.ppm --tap 675,330    # opens the weather detail view
+sim/build/sim --shot chart.ppm --tap 144,185    # opens the weather detail view
 sim/build/sim --shot cams.ppm --preset 4        # cameras down, link up
 sim/build/sim --shot dev.ppm --tap 230,75 --tap 94,240   # devices tab, then Boiler off
 sim/build/sim --shot cam.ppm --tap 350,77 --tap 208,185  # cameras tab, first camera full-screen
@@ -366,7 +414,7 @@ board's poll never waits on `top`. When the Mac is asleep, off the network or
 the agent is stopped, the panel keeps the last sample greyed and the header dot
 turns red; the rest of the dashboard is unaffected, and the tab still opens.
 
-Switching: `DASHBOARD | DEVICES | CAMERAS | MAC`. The MAC view takes the height
+Switching: `DASHBOARD | DEVICES | CAMERAS | MAC | AI`. The MAC view takes the height
 that the dashboard's header and footer use, but the tab strip stays on screen:
 it moves to the top edge and is lifted above the panels, so any tab — including
 the way back — is one tap away. `MONITOR_UI_START_MAC` boots straight into it.
@@ -466,7 +514,8 @@ main/
 └── ui/
     ├── ui_theme.h         colours, margins and the 800x480 layout
     ├── ui_icons.[ch]      card and device glyphs, drawn from primitives
-    ├── ui_dashboard.[ch]  header, tabs, cards, detail chart
+    ├── ui_dashboard.[ch]  header, tabs, weather + Wi-Fi cards, footer, detail chart
+    ├── ui_sources.[ch]    camera, device, Mac and AI summary cards
     ├── ui_weather.[ch]    weather card and its 24 h detail
     ├── ui_devices.[ch]    active-device tiles and their actions
     ├── ui_ai.[ch]         AI tab: transcript, chips, keyboard sheet
@@ -530,8 +579,9 @@ I wifi: got ip 192.168.68.123
 I wifi: time synchronised: 2026-11-15 10:56:52 (TZ=UTC0)
 ```
 
-- Panel light, dashboard rendered, six cards updating.
-- Touch taps produce points and open the per-metric detail chart.
+- Panel light, dashboard rendered, weather + Wi-Fi + four feed cards updating.
+- Touch taps open the weather and Wi-Fi detail charts; the four summary cards
+  open the tab they summarise.
 - Wi-Fi joins the configured AP; SNTP sets the header clock.
 - Verified headlessly by dumping a framebuffer thumbnail over the console
   (`CONFIG_MONITOR_FB_DUMP`): `docs/baseline/base.v3.redesign.png` is the current
