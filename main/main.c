@@ -8,6 +8,7 @@
 #include "bsp_display.h"
 #include "cJSON.h"
 #include "cam_client.h"
+#include "console.h"
 #include "diag.h"
 #include "esp_app_desc.h"
 #include "esp_lv_adapter.h"
@@ -25,6 +26,7 @@
 #include "metrics.h"
 #include "monitor_remote.h"
 #include "monitor_wifi.h"
+#include "wifi_creds.h"
 #include "weather.h"
 #include "nvs_flash.h"
 #include "ui_dashboard.h"
@@ -128,6 +130,21 @@ void app_main(void)
 
     /* Before any parser: see json_psram_init(). */
     json_psram_init();
+
+    /* The credential store and the console come before the display: a board
+       whose panel never came up must still be provisionable over the serial
+       port, and the console is what reads (and writes) the stored Wi-Fi
+       credential. */
+    const esp_err_t creds_err = wifi_creds_init();
+    if (creds_err != ESP_OK) {
+        ESP_LOGW(TAG, "credential store unavailable (%s); using the sdkconfig seed",
+                 esp_err_to_name(creds_err));
+    }
+#if CONFIG_MONITOR_REPL_ENABLE
+    log_heap("before console");
+    console_start();
+    log_heap("after console");
+#endif
 
     /* Sampler first, so the first paint already has numbers. */
     ESP_ERROR_CHECK(monitor_metrics_start());

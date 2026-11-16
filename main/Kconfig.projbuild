@@ -281,3 +281,36 @@ config MONITOR_BOOT_CRASH
         Never leave it enabled in an image that is meant to run.
 
 endmenu
+
+menu "Console"
+
+config MONITOR_REPL_ENABLE
+    bool "Serial command console"
+    default y
+    help
+        Starts the command console: wifi, status, heap, reboot, factory-reset
+        and help. One task of 4 KiB stack on core 0, created before the display
+        so a board whose panel never came up can still be provisioned over the
+        serial port.
+
+choice MONITOR_REPL_CHANNEL
+    prompt "Console channel"
+    depends on MONITOR_REPL_ENABLE
+    default MONITOR_REPL_UART0
+    help
+        UART0 is the CH343 "USB TO UART" socket and the panel's primary
+        console, so it needs no belief about the native USB port. USB
+        Serial/JTAG is the native S3 socket on GPIO19/20; it shares its fate
+        with the panel power latch (CH422G EXIO5) and is output-only without a
+        driver. Measure before changing the default: UART0 is what the board
+        is known to carry.
+
+config MONITOR_REPL_UART0
+    bool "UART0 (CH343 USB TO UART socket)"
+
+config MONITOR_REPL_USB_JTAG
+    bool "USB Serial/JTAG (native USB socket)"
+
+endchoice
+
+endmenu

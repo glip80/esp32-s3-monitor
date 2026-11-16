@@ -72,7 +72,7 @@ LVGL_OBJ := $(patsubst $(LVGL_DIR)/src/%.c,$(BUILD)/lvgl/%.o,$(LVGL_SRC))
 
 vpath %.c $(sort $(dir $(APP_SRC)))
 
-.PHONY: all run shot check clean FORCE ai-test audio-test
+.PHONY: all run shot check clean FORCE ai-test audio-test console-test
 
 # $(SIM_SDKCONFIG) above is the first rule in the file, so without this the
 # default goal would be a header instead of the binary.
@@ -99,6 +99,17 @@ $(BUILD)/audio_spectrum_test: tests/audio_spectrum_test.c ../main/bsp/audio_spec
 	@mkdir -p $(dir $@)
 	$(CC) -std=gnu11 -O2 -g -Wall -Wextra -I../main/bsp -o $@ \
 	    tests/audio_spectrum_test.c ../main/bsp/audio_spectrum.c -lm
+
+# The console's line splitter is plain C so it can be proven on the host: the
+# cases are the ones a typed command actually takes (quotes, CRLF, padding,
+# an empty line, an unbalanced quote, and more tokens than the caller accepts).
+console-test: $(BUILD)/console_line_test
+	@./$(BUILD)/console_line_test
+
+$(BUILD)/console_line_test: tests/console_line_test.c ../main/console_line.c ../main/console_line.h
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g -Wall -Wextra -I../main -o $@ \
+	    tests/console_line_test.c ../main/console_line.c
 
 $(BUILD)/sim: $(APP_OBJ) $(BUILD)/liblvgl.a
 	$(CC) $(APP_OBJ) $(BUILD)/liblvgl.a $(SDL_LIBS) -lm -lpthread -o $@

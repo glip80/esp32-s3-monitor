@@ -453,7 +453,31 @@ onto `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD`, `ESP32_AI_
 onto `MONITOR_AI_URL`, `ESP32_TZ` onto `MONITOR_TZ`, and reads the oMLX key from
 `~/.omlx/lan_api_key.txt` into `MONITOR_AI_KEY`. `sdkconfig.defaults` is never touched — it is committed.
 
-- `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — empty means offline.
+Wi-Fi now lives in NVS: flash once, then `wifi <ssid> [pass]` on the console.
+`make provision` still seeds the first boot from `sdkconfig`; once a credential
+has been stored, NVS wins and the `sdkconfig` value is only the fallback for a
+board whose NVS holds none.
+
+The console is on UART0 by default (`CONFIG_MONITOR_REPL_CHANNEL`), so attach
+`idf.py monitor` only when the channel is USB-JTAG. On UART0 use miniterm, which
+sends the console's raw bytes without a line discipline of its own:
+
+```sh
+python3 -m serial.tools.miniterm /dev/cu.wchusbserial* 115200 --raw
+```
+
+| Console command | Effect |
+|---|---|
+| `wifi <ssid> [pass]` | join and store the credential in NVS; no password is an open network |
+| `wifi clear` | forget the credential and run offline until the next `wifi` |
+| `status` | firmware, wifi state / ssid / ip / rssi / time, heap, running slot |
+| `heap` | internal free, largest internal block, PSRAM free |
+| `reboot` | restart the board |
+| `factory-reset yes` | erase NVS (Wi-Fi and every other setting) and restart |
+| `help` | the command list |
+
+- `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — the first-boot seed; empty
+  means the board boots offline until `wifi <ssid> [pass]` runs.
 - `MONITOR_DASHBOARD_NAME` — the name in the panel header and the web page
   title, default `Alex's Home dashboard`.
 - `MONITOR_REMOTE_URL` — any URL returning a JSON object, for example

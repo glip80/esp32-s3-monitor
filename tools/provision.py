@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """provision -- render the board's private credentials into sdkconfig.
 
-`sdkconfig` is gitignored and is the only place this firmware reads Wi-Fi, Home
-Assistant, camera dashboard and oMLX credentials from (see
-`main/Kconfig.projbuild`).  Retyping them into menuconfig for every reflash is
-the error-prone part, so this maps environment variables -- normally sourced
-from `~/.config/esp32-s3-monitor/secrets.env` by `~/.zshrc` -- onto the matching
+`sdkconfig` is gitignored and is where this firmware reads Home Assistant, camera
+dashboard and oMLX credentials from (see `main/Kconfig.projbuild`). Wi-Fi is the
+exception: `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` are only the seed for the
+first boot, because the runtime credential lives in NVS and is set from the serial
+console (`wifi <ssid> [pass]`). NVS wins once written; this file is the fallback
+for a board whose NVS holds none, so `make provision` is still the one-shot way to
+get a freshly flashed board onto the network without typing the passphrase twice.
+
+Retyping the other values into menuconfig for every reflash is the error-prone
+part, so this maps environment variables -- normally sourced from
+`~/.config/esp32-s3-monitor/secrets.env` by `~/.zshrc` -- onto the matching
 `CONFIG_MONITOR_*` symbols:
 
   make provision                  write what is set, skip what is not
@@ -112,7 +118,8 @@ def current_value(text, symbol):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Write Wi-Fi, Home Assistant, camera dashboard and oMLX credentials into sdkconfig.",
+        description="Write Home Assistant, camera dashboard and oMLX credentials, "
+                    "and the first-boot Wi-Fi seed, into sdkconfig.",
     )
     parser.add_argument("--check", action="store_true",
                         help="report what would change and write nothing")
@@ -175,8 +182,8 @@ def main():
         print("sdkconfig unchanged (0 of %d symbol(s) needed writing)" % len(MAPPING))
 
     if not current_value(text, "CONFIG_MONITOR_WIFI_SSID"):
-        print("note: no SSID, so the board boots offline -- expected when the "
-              "network is not wanted")
+        print("note: no SSID seed, so the board boots offline until "
+              "`wifi <ssid> [pass]` on the serial console")
     return 0
 
 
