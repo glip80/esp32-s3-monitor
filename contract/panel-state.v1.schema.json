@@ -40,6 +40,7 @@
         "valid",
         "online",
         "age_s",
+        "rev",
         "temp_c",
         "tmax_c",
         "tmin_c",
@@ -53,6 +54,11 @@
         "valid": { "type": "boolean" },
         "online": { "type": "boolean" },
         "age_s": { "$ref": "#/$defs/age_s" },
+        "rev": {
+          "description": "Section revision, bumped on every publish; the panel applies a section only when this changes.",
+          "type": "integer",
+          "minimum": 0
+        },
         "temp_c": { "type": "number" },
         "tmax_c": { "type": "number" },
         "tmin_c": { "type": "number" },
@@ -84,11 +90,16 @@
     "devices": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["valid", "online", "age_s", "total", "active_total", "items"],
+      "required": ["valid", "online", "age_s", "rev", "total", "active_total", "items"],
       "properties": {
         "valid": { "type": "boolean" },
         "online": { "type": "boolean" },
         "age_s": { "$ref": "#/$defs/age_s" },
+        "rev": {
+          "description": "Section revision, bumped on every publish; the panel applies a section only when this changes.",
+          "type": "integer",
+          "minimum": 0
+        },
         "total": { "type": "integer", "minimum": 0 },
         "active_total": { "type": "integer", "minimum": 0 },
         "items": {
@@ -117,11 +128,16 @@
     "cameras": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["valid", "online", "age_s", "items"],
+      "required": ["valid", "online", "age_s", "rev", "items"],
       "properties": {
         "valid": { "type": "boolean" },
         "online": { "type": "boolean" },
         "age_s": { "$ref": "#/$defs/age_s" },
+        "rev": {
+          "description": "Section revision, bumped on every publish; the panel applies a section only when this changes.",
+          "type": "integer",
+          "minimum": 0
+        },
         "items": {
           "type": "array",
           "items": { "$ref": "#/$defs/camera" },

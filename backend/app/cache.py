@@ -1,29 +1,22 @@
-"""Section caches and the HTTP validators built on them.
+"""Section caches: the last value a source published, its age and revision.
 
 A source publishes a whole section into its cache; the cache keeps the last
 value even after the source goes away so the panel keeps rendering it, and
 tracks how old the value is. The document builders stamp ``valid``/``online``/
-``age_s`` from the cache view, so those three fields never come from a source.
+``age_s``/``rev`` from the cache view, so those fields never come from a source.
 
 TTL is the backstop for a source that stops answering without saying so; a
 source that fails should call :meth:`SectionCache.invalidate` itself.
 """
 
-import secrets
 from dataclasses import dataclass
 from typing import Callable, Generic, TypeVar
 
-from fastapi import Request
-from fastapi.responses import JSONResponse, Response
-
 from .clock import Clock, SystemClock
-from .models import MacDocument, StateDocument
 
 T = TypeVar("T")
 
 DEFAULT_TTL_S = 900.0
-
-Document = StateDocument | MacDocument
 
 
 @dataclass(frozen=True)
@@ -64,9 +57,17 @@ class SectionCache(Generic[T]):
     def rev(self) -> int:
         return self._rev
 
-    def publish(self, value: T, clock: Clock | None = None, valid: bool = True) -> None:
-        """Store a fresh sample and advance the section revision."""
+    def publish(
+        self, value: T, clock: Clock | None = None, *, valid: bool = True
+    ) -> None:
+        """Store a fresh sample and advance the section revision.
 
+        ``valid`` is keyword-only: ``publish(section, False)`` would otherwise
+        bind ``False`` to ``clock`` and stamp the sample at epoch 0.
+        """
+
+        if clock is not None and not isinstance(clock, Clock):
+            raise TypeError("clock must be a Clock; pass valid=<bool> by keyword")
         self._value = value
         self._updated_at = (clock or self._clock).now()
         self._valid = valid
@@ -115,33 +116,3 @@ class SectionCache(Generic[T]):
 
 def _seconds(now: float | Clock) -> float:
     return now.now() if isinstance(now, Clock) else float(now)
-
-
-def etag(document: Document) -> str:
-    """Strong validator for a document: its boot identity and revision."""
-
-    return f'"{document.boot_id}:{document.rev}"'
-
-
-def cached_document(request: Request, document: Document) -> Response:
-    """Answer with the document, or 304 when the client already has this rev."""
-
-    tag = etag(document)
-    headers = {"ETag": tag, "Cache-Control": "no-store"}
-    if_none_match = request.headers.get("if-none-match")
-    if if_none_match is not None and _matches(if_none_match, tag):
-        return Response(status_code=304, headers=headers)
-    return JSONResponse(content=document.model_dump(mode="json"), headers=headers)
-
-
-def _matches(if_none_match: str, tag: str) -> bool:
-    """True when any candidate in the If-None-Match list equals ``tag``."""
-
-    expected = tag.encode()
-    for candidate in if_none_match.split(","):
-        candidate = candidate.strip()
-        if candidate.startswith("W/"):
-            candidate = candidate[2:]
-        if secrets.compare_digest(candidate.encode("latin-1", "replace"), expected):
-            return True
-    return False

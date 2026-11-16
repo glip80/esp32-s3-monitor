@@ -32,6 +32,7 @@
         "valid",
         "online",
         "age_s",
+        "rev",
         "seq",
         "host",
         "os",
@@ -59,6 +60,11 @@
         "age_s": {
           "description": "Age of the newest sample in seconds, or null when never seen.",
           "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "rev": {
+          "description": "Section revision, bumped on every publish; the panel applies a section only when this changes.",
+          "type": "integer",
           "minimum": 0
         },
         "seq": {

@@ -12,8 +12,8 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
-from .cache import DEFAULT_TTL_S, SectionCache, SectionView
-from .clock import Clock, SystemClock
+from .cache import SectionCache, SectionView
+from .clock import Clock, FakeClock, SystemClock
 from .models import (
     CamerasSection,
     Device,
@@ -40,6 +40,15 @@ MAX_NOTICES = 3
 MAX_CORES = 16
 MAX_PROCS = 8
 MAX_NAME_BYTES = 40
+
+# Freshness backstops per source. A source that fails is expected to call
+# invalidate(); the TTL only catches one that stops publishing silently. The
+# weather poll is slow, so it gets a long leash; the fast sources go stale in
+# 30 s, which is also what the route tests advance past.
+WEATHER_TTL_S = 900.0
+DEVICES_TTL_S = 30.0
+CAMERAS_TTL_S = 30.0
+MAC_TTL_S = 30.0
 
 SectionT = TypeVar("SectionT", bound=BaseModel)
 
@@ -119,24 +128,41 @@ def empty_mac_section() -> MacSection:
     )
 
 
+class _StateClock:
+    """Reads whichever clock the app state currently uses.
+
+    The caches publish and the routes build through this adapter, so swapping
+    ``app_state.clock`` (a test clock, or ``advance_for_tests``) reaches both
+    sides without rebinding every cache.
+    """
+
+    def __init__(self, state: "AppState") -> None:
+        self._state = state
+
+    def now(self) -> float:
+        return self._state.clock.now()
+
+
 class AppState:
     """Identity of this hub process and the caches sources publish into."""
 
-    def __init__(self, clock: Clock | None = None, ttl_s: float = DEFAULT_TTL_S) -> None:
-        self.clock = clock or SystemClock()
+    def __init__(self, clock: Clock | None = None) -> None:
+        self._initial_clock = clock or SystemClock()
+        self.clock: Clock = self._initial_clock
+        adapter = _StateClock(self)
         self._boot_id = str(uuid.uuid4())
         self._rev = 0
         self.weather = SectionCache[WeatherSection](
-            ttl_s=ttl_s, clock=self.clock, on_change=self._bump
+            ttl_s=WEATHER_TTL_S, clock=adapter, on_change=self._bump
         )
         self.devices = SectionCache[DevicesSection](
-            ttl_s=ttl_s, clock=self.clock, on_change=self._bump
+            ttl_s=DEVICES_TTL_S, clock=adapter, on_change=self._bump
         )
         self.cameras = SectionCache[CamerasSection](
-            ttl_s=ttl_s, clock=self.clock, on_change=self._bump
+            ttl_s=CAMERAS_TTL_S, clock=adapter, on_change=self._bump
         )
         self.mac = SectionCache[MacSection](
-            ttl_s=ttl_s, clock=self.clock, on_change=self._bump
+            ttl_s=MAC_TTL_S, clock=adapter, on_change=self._bump
         )
 
     @property
@@ -150,15 +176,23 @@ class AppState:
         return self._rev
 
     def rotate_boot_id(self) -> None:
-        """Take a new process identity, invalidating every client's ETag."""
+        """Take a new process identity; documents stop matching any old one."""
 
         self._boot_id = str(uuid.uuid4())
+
+    def advance_for_tests(self, seconds: float) -> None:
+        """Move the hub clock forward without sleeping; tests only."""
+
+        if not isinstance(self.clock, FakeClock):
+            self.clock = FakeClock(self.clock.now())
+        self.clock.advance(seconds)
 
     def reset(self) -> None:
         """Return to the empty state a fresh process starts in."""
 
         self.rotate_boot_id()
         self._rev = 0
+        self.clock = self._initial_clock
         for cache in (self.weather, self.devices, self.cameras, self.mac):
             cache.reset()
 
@@ -173,12 +207,17 @@ class StateBuilder:
         self._state = state
 
     def build(self, now: float) -> StateDocument:
+        # Capture identity and revision before stamping sections: a publish
+        # landing midway must not leave the document rev describing a mix of
+        # old and new section revs.
+        boot_id = self._state.boot_id
+        rev = self._state.rev
         weather = _stamp(self._state.weather.view(now), empty_weather_section)
         devices = _stamp(self._state.devices.view(now), empty_devices_section)
         cameras = _stamp(self._state.cameras.view(now), empty_cameras_section)
         return StateDocument(
-            boot_id=self._state.boot_id,
-            rev=self._state.rev,
+            boot_id=boot_id,
+            rev=rev,
             weather=_fit_weather(weather),
             devices=_fit_devices(devices),
             cameras=_fit_cameras(cameras),
@@ -193,10 +232,12 @@ class MacBuilder:
         self._state = state
 
     def build(self, now: float) -> MacDocument:
+        boot_id = self._state.boot_id
+        rev = self._state.rev
         mac = _stamp(self._state.mac.view(now), empty_mac_section)
         return MacDocument(
-            boot_id=self._state.boot_id,
-            rev=self._state.rev,
+            boot_id=boot_id,
+            rev=rev,
             mac=_fit_mac(mac),
         )
 
@@ -206,7 +247,12 @@ def _stamp(view: SectionView[SectionT], make_empty: Callable[[], SectionT]) -> S
 
     section = make_empty() if view.value is None else view.value
     return section.model_copy(
-        update={"valid": view.valid, "online": view.online, "age_s": view.age_s}
+        update={
+            "valid": view.valid,
+            "online": view.online,
+            "age_s": view.age_s,
+            "rev": view.rev,
+        }
     )
 
 

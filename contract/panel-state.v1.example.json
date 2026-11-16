@@ -6,6 +6,7 @@
     "valid": true,
     "online": true,
     "age_s": 42,
+    "rev": 1184,
     "temp_c": 7.4,
     "tmax_c": 9.0,
     "tmin_c": 2.1,
@@ -23,6 +24,7 @@
     "valid": true,
     "online": true,
     "age_s": 3,
+    "rev": 48211,
     "total": 18,
     "active_total": 4,
     "items": [
@@ -88,6 +90,7 @@
     "valid": false,
     "online": false,
     "age_s": null,
+    "rev": 0,
     "items": []
   },
   "notices": [

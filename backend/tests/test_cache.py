@@ -1,3 +1,5 @@
+import pytest
+
 from app.cache import SectionCache
 from app.clock import FakeClock
 
@@ -64,3 +66,20 @@ def test_rev_counts_publishes():
     cache.publish(2, clock)
     assert cache.view(clock).rev == 2
     assert cache.rev == 2
+
+
+def test_valid_is_keyword_only():
+    clock = FakeClock(1000.0)
+    cache = SectionCache[int]()
+
+    # A positional boolean must not bind to ``clock`` and stamp epoch 0.
+    with pytest.raises(TypeError):
+        cache.publish(7, False)  # type: ignore[arg-type]
+    assert cache.view(clock).value is None
+
+    cache.publish(7, clock, valid=False)
+    view = cache.view(clock)
+    assert view.value == 7
+    assert view.valid is False
+    assert view.online is False
+    assert view.age_s == 0
