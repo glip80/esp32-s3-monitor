@@ -36,8 +36,8 @@ Table, from `build/partition_table/partition-table.bin`
   free in a slot     6,118,736 B (78 %)
 
 App alignment: `phy_init` ends at 0x12000 and `ota_0` starts at 0x20000. The
-0xE000 pad is the 64 KiB app-mapping alignment, not a hole; the checker allows
-exactly that gap and rejects any other.
+0xE000 (56 KiB) pad aligns the app slot to the 64 KiB boundary; it is not a
+hole. The checker allows exactly that gap and rejects any other.
 
 The gate
 --------
@@ -46,11 +46,14 @@ ESP-IDF, no board) prints one JSON line:
 
   {"slot_kb":7680,"app_bytes":1745584,"fill_pct":22.2,"end":"0x2000000","flash":"0x2000000","verdict":"pass"}
 
-Exit 0. The old 4 MiB table under the same bare command fails one check
-(`table ends at 0x820000, flash size is 0x2000000`), which is the 32 MB rule;
-with `--flash 0x820000` it passes, which is how the checker was validated before
-the migration. A deliberate `ota_1` offset of 0x410000 fails with
-`ota_1: offset 0x410000 overlaps ota_0, which ends at 0x420000`.
+Exit 0. The gate exits 1 on any error even without `--assert`; `make
+layout-self-test` runs the committed fixtures in `tools/layout_fixtures/`
+without a build. The old 4 MiB table now fails two checks: no `storage`
+partition (must be data/spiffs), and it ends at 0x820000 of 0x2000000.
+`--flash 0x820000` is rejected as an unknown module size, so it cannot be used to
+wave the old table through. A table with `ota_1` at 0x790000 fails the overlap
+check (`ota_1: offset 0x790000 overlaps ota_0, which ends at 0x7a0000`), which is
+the fixture the gate ships with.
 
 Board sequence (DEFERRED -- run on the next board session)
 ----------------------------------------------------------
@@ -102,7 +105,9 @@ NOT MEASURED YET (no board attached):
 Rollback to the 4 MiB table
 ---------------------------
 `git checkout <prev> -- partitions.csv`, `make build`, then `make erase &&
-make flash` with the 1.5.x image; re-enter Wi-Fi. The old image does not
-understand `storage`, and mixing the old app with the new table puts `ota_1` at
-an offset it does not expect, so the supported rollback restores the table and
-the image together, and only with a deliberate erase.
+make flash`; re-enter Wi-Fi. That builds the current sources against the old
+table, not the 1.5.x image. To restore the 1.5.x firmware too, build from the
+old commit (or a worktree at it) instead of taking only its table. The erase is
+part of the rollback: it clears `otadata`, which under the new table may point
+at `ota_1`, and the old table puts `ota_1` at 0x420000 instead of 0x7a0000. The
+1.5.x image also has no concept of `storage`.

@@ -13,7 +13,7 @@ board that still runs the 4 MiB table.
 
 | Name | Type | SubType | Offset | Size | Purpose |
 |---|---|---|---|---|---|
-| `nvs` | data | nvs | 0x009000 | 24 KiB | Wi-Fi credential (Task 1) |
+| `nvs` | data | nvs | 0x009000 | 24 KiB | Wi-Fi and panel settings (NVS) |
 | `otadata` | data | ota | 0x00f000 | 8 KiB | which slot boots next |
 | `phy_init` | data | phy | 0x011000 | 4 KiB | RF calibration |
 | `ota_0` | app | ota_0 | 0x020000 | 7.5 MiB (0x780000) | slot A |
@@ -24,9 +24,10 @@ The two slots are why this table exists: an image carrying fonts, a Hebrew face
 and the hub client must not force a third table change. The image is ~1.7 MB, so
 a slot is about 22 % full; the rest is deliberate headroom, not spare flash that
 needs filling. `ota_1` starts at `ota_0.offset + ota_0.size` (0x7a0000), and
-`storage` ends exactly at 0x2000000. The 64 KiB between `phy_init` (ends
-0x12000) and `ota_0` (0x20000) is the app-alignment pad, not a hole: an app
-partition must be mapped on a 64 KiB boundary.
+`storage` ends exactly at 0x2000000. The 56 KiB (0xE000) between `phy_init`
+(ends 0x12000) and `ota_0` (0x20000) pads the app slot to the next 64 KiB
+boundary; it is the only legal gap, because an app partition must be mapped on
+a 64 KiB boundary.
 
 There is no `factory` partition. The bootloader falls back to `ota_0` when
 `otadata` is blank, and `esp_ota_get_next_update_partition()` then points at
@@ -40,14 +41,22 @@ one JSON line:
 {"slot_kb":7680,"app_bytes":1745584,"fill_pct":22.2,"end":"0x2000000","flash":"0x2000000","verdict":"pass"}
 ```
 
-Under `--assert` it fails on a partition that is not 4 KiB aligned (or an app
-partition that is not 64 KiB aligned), an overlap or a stray gap, unequal OTA
-slots or the wrong `ota_1` offset, a missing `otadata`, a `storage` region past
-the module, a table that does not end exactly at the flash size, and an image
-over 75 % of a slot. Run it after any size-changing change, before pushing an
-image. The old 4 MiB table fails the bare gate for exactly one reason: it ends
-at 0x820000 of 0x2000000, so it does not account for the chip. That failure is
-the 32 MB rule doing its job, not a regression.
+It exits 1 on any error with or without `--assert`, so a script cannot mistake a
+`"verdict":"fail"` for success. It fails on a flash size that is not a known
+4/8/16/32/64 MB module (or is misaligned, or smaller than the table), a first
+partition not at 0x9000 (the 0x1000 partition table sits at 0x8000), a partition
+that is not 4 KiB aligned (or an app partition that is not 64 KiB aligned), an
+overlap or a stray gap, unequal OTA slots or the wrong `ota_1` offset, a missing
+or mistyped `otadata` (must be data/ota and 0x2000), a missing or mistyped
+`storage` (must be data/spiffs), a table that does not end exactly at the flash
+size, and an image over 75 % of a slot. A stale image (older than
+`partitions.csv`) is a warning in the JSON, not a failure. Run
+`make layout-self-test` to exercise the committed fixtures in
+`tools/layout_fixtures/`; it needs no build.
+
+The old 4 MiB table fails the gate for two reasons: it has no `storage`
+partition, and it ends at 0x820000 of 0x2000000. `--flash` only accepts a real
+module size, so `--flash 0x820000` cannot wave it through either.
 
 ## `storage` is reserved, not mounted
 
@@ -108,16 +117,20 @@ The old layout is one commit away, but it also needs a deliberate erase:
 
 ```sh
 git checkout <prev> -- partitions.csv
-make build                     # rebuilds the old table, not just the CSV
-make erase && make flash       # the 1.5.x image, old table, old slots
+make build                     # current sources, old table
+make erase && make flash
 ```
+
+This restores the old table but builds the *current* firmware against it; it does
+not produce the 1.5.x image. To restore the 1.5.x firmware as well, build from
+the old commit (or a worktree checked out at it) instead of taking only its
+table.
 
 Then re-enter Wi-Fi with `wifi <ssid> <pass>`. The erase is part of the
 rollback, not optional: it clears `otadata`, which under the new table may point
 at `ota_1`, and the old table puts `ota_1` at 0x420000 instead of 0x7a0000, so
 without the erase the bootloader can select a slot holding the new layout's
-data. The old image also predates this table and has no concept of `storage`;
-the supported rollback restores the table together with the image.
+data. The 1.5.x image also predates this table and has no concept of `storage`.
 
 ## Update flow
 

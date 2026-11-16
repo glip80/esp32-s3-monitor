@@ -9,7 +9,7 @@ ACTIVATE ?= $(HOME)/.espressif/tools/activate_idf_v5.5.6.sh
 PORT     ?=
 IDF      = source $(ACTIVATE) >/dev/null 2>&1 && idf.py -B build $(if $(PORT),-p $(PORT),)
 
-.PHONY: help build app flash monitor flash-monitor menuconfig size layout-check clean fullclean erase ports version sim sim-shot sim-check \
+.PHONY: help build app flash monitor flash-monitor menuconfig size layout-check layout-self-test clean fullclean erase ports version sim sim-shot sim-check \
         provision macmon-install macmon-status macmon-uninstall macmon-ip
 
 help:
@@ -27,6 +27,7 @@ help:
 	@echo "make version        print the firmware version from CMakeLists.txt"
 	@echo "make size           component size report"
 	@echo "make layout-check   assert the partition table and image fit (host only)"
+	@echo "make layout-self-test  run the layout gate's committed fixtures (host only)"
 	@echo "make sim            run the UI on the host, no flash, no board"
 	@echo "make sim-shot       render one deterministic frame to sim/build/sim-shot.ppm"
 	@echo "make sim-check      assert the simulator still renders and taps"
@@ -60,6 +61,11 @@ size:
 # no ESP-IDF environment and no board. Run it after any size-changing change.
 layout-check:
 	@python3 tools/check_layout.py --assert
+
+# The gate's own guard: the committed fixtures in tools/layout_fixtures/ must
+# all be rejected (and partitions.csv must pass) without a build.
+layout-self-test:
+	@python3 tools/check_layout.py --self-test
 
 sim:
 	@$(MAKE) -C sim run
