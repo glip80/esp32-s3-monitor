@@ -1,0 +1,8 @@
+# The first three entries are shifted +0x1000: relative checks still hold, but
+# nvs starts at 0xa000 instead of the 0x9000 after the partition table.
+nvs,      data, nvs,     0xa000,   0x6000,
+otadata,  data, ota,     0x10000,  0x2000,
+phy_init, data, phy,     0x12000,  0x1000,
+ota_0,    app,  ota_0,   0x20000,  0x780000,
+ota_1,    app,  ota_1,   0x7a0000, 0x780000,
+storage,  data, spiffs,  0xf20000, 0x10e0000,

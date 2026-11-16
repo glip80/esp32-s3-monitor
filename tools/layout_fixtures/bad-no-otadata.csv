@@ -1,0 +1,6 @@
+# otadata is missing: the bootloader cannot choose a slot.
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0x11000,  0x1000,
+ota_0,    app,  ota_0,   0x20000,  0x780000,
+ota_1,    app,  ota_1,   0x7a0000, 0x780000,
+storage,  data, spiffs,  0xf20000, 0x10e0000,

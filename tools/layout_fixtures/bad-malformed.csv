@@ -1,0 +1,2 @@
+# Only three fields: the parser must reject the file, not guess.
+nvs,data,nvs
