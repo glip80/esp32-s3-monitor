@@ -1,11 +1,14 @@
 # Name,   Type, SubType, Offset,   Size,     Flags
-# 32 MB octal flash on this module. Two 4 MB app slots so firmware can be pushed
-# over Wi-Fi; the bootloader falls back to ota_0 when otadata is blank, so no
-# factory partition is needed. The ~24 MB after ota_1 is deliberately
-# unallocated: a data partition can be appended there later without moving
-# either app slot. See docs/ota.md.
+# 32 MB octal flash on this module. Two 7.5 MiB (0x780000) app slots so an image
+# with fonts, a Hebrew face and the hub client cannot force a third table change;
+# OTA alternates ota_0/ota_1, and the bootloader falls back to ota_0 when otadata
+# is blank, so no factory partition is needed. storage reserves the 16.9 MiB tail
+# (0x10e0000) for a future log/screenshot/asset store and stays UNMOUNTED: no
+# esp_spiffs in REQUIRES, no esp_vfs_spiffs_register anywhere, until something
+# actually needs it. See docs/ota.md. `make layout-check` asserts this file.
 nvs,      data, nvs,     0x9000,   0x6000,
 otadata,  data, ota,     0xf000,   0x2000,
 phy_init, data, phy,     0x11000,  0x1000,
-ota_0,    app,  ota_0,   0x20000,  0x400000,
-ota_1,    app,  ota_1,   0x420000, 0x400000,
+ota_0,    app,  ota_0,   0x20000,  0x780000,
+ota_1,    app,  ota_1,   0x7a0000, 0x780000,
+storage,  data, spiffs,  0xf20000, 0x10e0000,

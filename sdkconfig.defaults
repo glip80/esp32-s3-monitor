@@ -31,9 +31,10 @@ CONFIG_SPIRAM_RODATA=y
 CONFIG_SPIRAM_MEMTEST=n
 
 # --- OTA ----------------------------------------------------------------------
-# Two 4 MB app slots (partitions.csv); an image pushed to the inactive slot boots
-# as PENDING_VERIFY and app_main() confirms it once the dashboard is up. An image
-# that crashes before that is rolled back by the bootloader.
+# Two 7.5 MiB app slots (partitions.csv) and a 16.9 MiB storage tail reserved but
+# not mounted. An image pushed to the inactive slot boots as PENDING_VERIFY and
+# app_main() confirms it once the dashboard is up; an image that crashes before
+# that is rolled back by the bootloader.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
