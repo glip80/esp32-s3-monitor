@@ -8,7 +8,13 @@ from pydantic import ValidationError
 
 from app.main import app
 from app.models import Camera, CamerasSection, Device, DevicesSection
-from app.state import app_state
+from app.state import (
+    CAMERAS_TTL_S,
+    DEVICES_TTL_S,
+    MAC_TTL_S,
+    WEATHER_TTL_S,
+    app_state,
+)
 
 client = TestClient(app)
 HEADERS = {"Authorization": "Bearer test-token"}
@@ -94,6 +100,15 @@ def test_each_section_carries_its_own_rev():
     assert body["devices"]["rev"] == app_state.devices.rev
     assert body["weather"]["rev"] == 0
     assert body["cameras"]["rev"] == 0
+
+
+def test_section_ttls_match_the_plan():
+    assert (WEATHER_TTL_S, DEVICES_TTL_S, CAMERAS_TTL_S, MAC_TTL_S) == (
+        900.0,
+        30.0,
+        15.0,
+        2.0,
+    )
 
 
 def test_invalidate_advances_the_section_rev():

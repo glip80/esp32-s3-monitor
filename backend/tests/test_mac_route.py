@@ -53,24 +53,33 @@ def test_empty_mac_document_is_schema_valid():
     assert body["mac"]["rev"] == 0
 
 
-def test_mac_stays_fresh_after_two_seconds():
-    """The Mac publishes every 2 s; each poll must be a fresh 200."""
+def test_mac_freshness_follows_the_two_second_ttl():
+    """The Mac publishes every 2 s, so 2 s without a sample is stale."""
 
     app_state.mac.publish(_sample(10))
     first = client.get("/api/v1/mac", headers=HEADERS)
     assert first.status_code == 200
     assert first.json()["mac"]["online"] is True
 
-    app_state.advance_for_tests(2)
-    second = client.get(
+    app_state.advance_for_tests(1)
+    fresh = client.get(
         "/api/v1/mac",
         headers={**HEADERS, "If-None-Match": '"stale-validator"'},
     )
-    assert second.status_code == 200
-    body = second.json()
+    assert fresh.status_code == 200
+    assert fresh.json()["mac"]["online"] is True
+    assert fresh.json()["mac"]["age_s"] >= 1
+
+    app_state.advance_for_tests(2)
+    stale = client.get(
+        "/api/v1/mac",
+        headers={**HEADERS, "If-None-Match": '"stale-validator"'},
+    )
+    assert stale.status_code == 200
+    body = stale.json()
     assert body["mac"]["seq"] == 10
-    assert body["mac"]["online"] is True
-    assert body["mac"]["age_s"] >= 2
+    assert body["mac"]["online"] is False
+    assert body["mac"]["age_s"] >= 3
 
 
 def test_mac_publish_advances_the_shared_rev():
