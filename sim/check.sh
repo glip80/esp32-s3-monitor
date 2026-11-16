@@ -55,4 +55,38 @@ if cmp -s "$tmp/tab.ppm" "$tmp/action.ppm"; then
     exit 1
 fi
 
-echo "check: ok - deterministic frame, 4 dashboard scenarios, 3 camera-wall states, weather tap, a device action round-trips"
+# A camera tile opens that camera full-screen; the caption strip is part of the
+# tile; BACK restores the wall. The chrome band (rows 0-99) is compared for
+# BACK because stills advance between taps, while the header and tabs do not.
+"$bin" --shot "$tmp/wall.ppm" --frames "$frames" --preset 0 --tap 350,77 >/dev/null
+"$bin" --shot "$tmp/camopen.ppm" --frames "$frames" --preset 0 \
+    --tap 350,77 --tap 208,185 >/dev/null
+if cmp -s "$tmp/wall.ppm" "$tmp/camopen.ppm"; then
+    echo "check: FAIL - tapping a camera tile did not open a full-screen view" >&2
+    exit 1
+fi
+
+"$bin" --shot "$tmp/strip.ppm" --frames "$frames" --preset 0 \
+    --tap 350,77 --tap 208,249 >/dev/null
+if cmp -s "$tmp/wall.ppm" "$tmp/strip.ppm"; then
+    echo "check: FAIL - tapping the caption strip did not open the view" >&2
+    exit 1
+fi
+
+"$bin" --shot "$tmp/camback.ppm" --frames "$frames" --preset 0 \
+    --tap 350,77 --tap 208,185 --tap 724,44 >/dev/null
+chrome() { tail -c +16 "$1" | head -c $((100 * 800 * 3)) | md5 -q; }
+if [ "$(chrome "$tmp/wall.ppm")" != "$(chrome "$tmp/camback.ppm")" ]; then
+    echo "check: FAIL - BACK did not return to the camera wall" >&2
+    exit 1
+fi
+
+"$bin" --shot "$tmp/cam4wall.ppm" --frames "$frames" --preset 4 --tap 350,77 >/dev/null
+"$bin" --shot "$tmp/cam4open.ppm" --frames "$frames" --preset 4 \
+    --tap 350,77 --tap 208,185 >/dev/null
+if cmp -s "$tmp/cam4wall.ppm" "$tmp/cam4open.ppm"; then
+    echo "check: FAIL - an offline camera tile did not open its view" >&2
+    exit 1
+fi
+
+echo "check: ok - deterministic frame, 4 dashboard scenarios, 3 camera-wall states, weather tap, a device action round-trips, a camera view opens and closes"

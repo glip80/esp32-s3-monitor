@@ -148,12 +148,12 @@ int sim_run_headless(const sim_opts_t *opts)
     for (int i = 0; i < opts->frames; i++) {
         /* Each tap is one 100 ms step with the finger down and the next step up:
            enough for LVGL to deliver a click, short enough to read as a tap. The
-           second point lands two thirds in, so a tab can open before an action. */
+           taps are spread evenly, so a tab can open before an action and a view
+           can open and close after it. */
         if (tap) {
-            const int first = opts->frames / 3;
             s_touch.pressed = false;
             for (int t = 0; t < opts->tap_count; t++) {
-                const int at = first + t * (opts->frames / 3);
+                const int at = (t + 1) * opts->frames / (opts->tap_count + 1);
                 if (i == at) {
                     s_touch.x = opts->tap_x[t];
                     s_touch.y = opts->tap_y[t];

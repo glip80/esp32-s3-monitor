@@ -29,7 +29,7 @@ static void usage(void)
            "  --shot FILE    render headless, write a PPM, exit\n"
            "  --frames N     headless steps of 100 ms of virtual time (default 200)\n"
            "  --preset N     0 nominal, 1 hot, 2 link lost, 3 busy, 4 cameras offline\n"
-           "  --tap X,Y      headless: press there (repeat once for tab then action)\n"
+           "  --tap X,Y      headless: press there (up to three, repeatable)\n"
            "\n"
            "window keys: q quit, 0-3 scenario, w toggle wifi, space freeze\n");
 }
@@ -58,8 +58,8 @@ static void parse_tap(const char *text, sim_opts_t *opts)
                 BSP_LCD_H_RES, BSP_LCD_V_RES, text);
         exit(2);
     }
-    if (opts->tap_count >= 2) {
-        fprintf(stderr, "sim: at most two --tap points\n");
+    if (opts->tap_count >= 3) {
+        fprintf(stderr, "sim: at most three --tap points\n");
         exit(2);
     }
     opts->tap_x[opts->tap_count] = x;
@@ -74,8 +74,8 @@ int main(int argc, char **argv)
         .shot_path = "sim-shot.ppm",
         .frames = 200,
         .preset = 0,
-        .tap_x = {-1, -1},
-        .tap_y = {-1, -1},
+        .tap_x = {-1, -1, -1},
+        .tap_y = {-1, -1, -1},
         .tap_count = 0,
     };
 
