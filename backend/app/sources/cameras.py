@@ -279,13 +279,19 @@ class CameraSource(CachedSectionSource[CamerasSection]):
         return jpeg
 
     async def prefetch_once(self) -> None:
-        """Refresh the stills of online cameras, but only on the cameras tab.
+        """Refresh the stills of online cameras while the panel is on the tab.
 
-        The request that switches tabs returns first; this runs on the next
-        loop tick. One camera's timeout or failure never stops the others and
-        never clears a frame.
+        No work if the last overview poll failed: four ffmpeg grabs per tick
+        would only add load to an unhealthy dashboard. No work either when the
+        panel's cameras hint has gone stale, so a panel that dies or loses
+        Wi-Fi does not keep the stills coming forever. The request that
+        switches tabs returns first; this runs on the next loop tick. One
+        camera's timeout or failure never stops the others and never clears a
+        frame.
         """
 
+        if not self._last_ok:
+            return
         if not self._tab.on_cameras:
             return
         online = [info.id for info in self._infos if info.online]

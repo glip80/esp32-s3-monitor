@@ -39,7 +39,7 @@ from app.sources.cameras import (
     cameras_from_overview,
 )
 from app.state import CAMERAS_TTL_S, MAX_CAMERAS, app_state
-from app.tab import tab_state
+from app.tab import TAB_FRESH_S, TabState, tab_state
 
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "cameras.json"
 ROOT = pathlib.Path(__file__).resolve().parents[2] / "contract"
@@ -550,6 +550,76 @@ def test_prefetch_runs_only_for_cameras_tab(fake_camera_source):
     tab_state.set("cameras")
     asyncio.run(fake_camera_source.prefetch_once())
     assert fake_camera_source.calls == 2
+
+
+def test_the_cameras_hint_expires_after_sixty_seconds(clock):
+    tab = TabState(clock=clock)
+    assert tab.last_tab == "dashboard"
+    assert tab.on_cameras is False
+
+    assert tab.set("cameras") is True
+    assert tab.on_cameras is True
+    clock.advance(TAB_FRESH_S)
+    assert tab.on_cameras is True
+
+    clock.advance(1)
+    assert tab.on_cameras is False
+    assert tab.last_tab == "cameras"  # the property still reports the last hint
+
+    assert tab.set("cameras") is True
+    assert tab.on_cameras is True
+
+
+def test_a_stale_cameras_hint_does_not_prefetch(clock):
+    tab = TabState(clock=clock)
+    source = _CountingCameraSource(
+        cache=SectionCache(ttl_s=CAMERAS_TTL_S, clock=clock),
+        clock=clock,
+        url=CAM_URL,
+        config=Config(),
+        client=httpx.AsyncClient(
+            transport=httpx.MockTransport(dashboard_handler(overview=TWO_ONLINE))
+        ),
+        tab=tab,
+    )
+    asyncio.run(source.poll_overview(clock))
+    tab.set("cameras")
+    asyncio.run(source.prefetch_once())
+    assert source.calls == 2  # a fresh hint fetches
+
+    clock.advance(TAB_FRESH_S + 1)
+    asyncio.run(source.prefetch_once())
+    assert source.calls == 2  # a stale hint does not
+
+
+def test_a_failed_overview_stops_the_prefetch(clock):
+    mode = {"overview_status": 200}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/overview"
+        return httpx.Response(mode["overview_status"], json=payload())
+
+    source = _CountingCameraSource(
+        cache=SectionCache(ttl_s=CAMERAS_TTL_S, clock=clock),
+        clock=clock,
+        url=CAM_URL,
+        config=Config(),
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    asyncio.run(source.poll_overview(clock))
+    tab_state.set("cameras")
+    asyncio.run(source.prefetch_once())
+    assert source.calls == 1
+
+    mode["overview_status"] = 500
+    asyncio.run(source.poll_overview(clock))
+    asyncio.run(source.prefetch_once())
+    assert source.calls == 1  # no ffmpeg grabs against a failing dashboard
+
+    mode["overview_status"] = 200
+    asyncio.run(source.poll_overview(clock))
+    asyncio.run(source.prefetch_once())
+    assert source.calls == 2  # a recovered overview resumes the prefetch
 
 
 def test_prefetch_skips_offline_cameras(clock):
