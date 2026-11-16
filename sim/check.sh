@@ -2,8 +2,9 @@
 #
 # Headless assertions for the host simulator. No baseline images: a frame is
 # trusted when the same command reproduces it byte for byte, when the four
-# dashboard scenarios differ, when the three camera-wall states differ, and when
-# a tap changes the pixels. The binary itself refuses
+# dashboard scenarios differ, when the three camera-wall states differ, when a
+# tap changes the pixels, and when a feed card on the dashboard lands on the tab
+# it names. The binary itself refuses
 # to write a frame that is one flat colour (see frame_looks_drawn()).
 #
 # The AI assertions are the interesting ones: the sheet frame and the typed
@@ -46,9 +47,45 @@ if [ "$distinct" -ne 3 ]; then
     exit 1
 fi
 
-"$bin" --shot "$tmp/tap.ppm" --frames "$frames" --tap 675,330 >/dev/null
+# Dashboard grid: 240x154 cells from (24,108), 16 px gaps. The weather card
+# moved to row 0 col 0 when the four feed cards took the rest, so its centre is
+# 144,185 -- 675,330 is the AI card now, and tapping it would have kept this
+# assertion passing for the wrong reason.
+"$bin" --shot "$tmp/tap.ppm" --frames "$frames" --tap 144,185 >/dev/null
 if cmp -s "$tmp/p0.ppm" "$tmp/tap.ppm"; then
-    echo "check: FAIL - --tap 675,330 changed nothing; the weather card did not open" >&2
+    echo "check: FAIL - --tap 144,185 changed nothing; the weather card did not open" >&2
+    exit 1
+fi
+
+# A feed card is a shortcut to its tab, so its tap frame must be byte-identical
+# to a run that starts on that tab. Cameras/devices/Mac only: the AI page
+# animates its orb from the moment it becomes visible, so its phase depends on
+# when the tap landed and the two frames can never match byte for byte.
+for pair in 656,185:2 144,355:1 400,355:3; do
+    tap=${pair%:*}
+    tab=${pair#*:}
+    "$bin" --shot "$tmp/card$tab.ppm" --frames "$frames" --tap "$tap" >/dev/null
+    "$bin" --shot "$tmp/tab$tab.ppm" --frames "$frames" --tab "$tab" >/dev/null
+    # Without this guard the assertion passes vacuously if --tab ever renders
+    # the dashboard: both sides would then be the same p0 frame.
+    if cmp -s "$tmp/tab$tab.ppm" "$tmp/p0.ppm"; then
+        echo "check: FAIL - --tab $tab rendered the dashboard" >&2
+        exit 1
+    fi
+    if ! cmp -s "$tmp/card$tab.ppm" "$tmp/tab$tab.ppm"; then
+        echo "check: FAIL - --tap $tap did not land on tab $tab" >&2
+        exit 1
+    fi
+done
+
+# The AI page animates its orb from the moment it becomes visible, so a whole
+# frame depends on when the tap landed and can never match a run that starts on
+# the tab. Crop to the transcript column, which does not animate: that region
+# alone proves the tap arrived.
+"$bin" --shot "$tmp/card4.ppm" --frames "$frames" --tap 656,355 --crop 272,108,504,224 >/dev/null
+"$bin" --shot "$tmp/tab4.ppm" --frames "$frames" --tab 4 --crop 272,108,504,224 >/dev/null
+if ! cmp -s "$tmp/card4.ppm" "$tmp/tab4.ppm"; then
+    echo "check: FAIL - --tap 656,355 did not open the AI tab (transcript region differs)" >&2
     exit 1
 fi
 

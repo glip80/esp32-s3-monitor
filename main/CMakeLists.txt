@@ -23,6 +23,7 @@ idf_component_register(
         "net/cam_client.c"
         "net/http_service.c"
         "ui/ui_dashboard.c"
+        "ui/ui_sources.c"
         "ui/ui_mac.c"
         "ui/ui_weather.c"
         "ui/ui_devices.c"

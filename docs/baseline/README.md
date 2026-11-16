@@ -16,8 +16,23 @@ text smaller than ~20 px is soft — read numbers from the large card values, no
 the small captions.
 
 `mac-view.png` is a host-simulator capture of the MAC tab, not a framebuffer
-dump: the simulator renders all four tabs at 800×480. `docs/cameras-tab.png` is
-the matching four-tab cameras capture.
+dump: the simulator renders all five tabs at 800×480. `docs/cameras-tab.png` is
+the matching cameras capture, and `docs/baseline/dashboard.png` the dashboard.
+
+`dashboard.png` is the simulator's view of the dashboard at the nominal preset:
+the 2×3 grid (weather, Wi-Fi signal, cameras / devices, Mac, AI), the four
+summary cards with their sub-lines, and the centred `SYS 47°C 26K 0D` footer
+line between the IP address and the build string. `dashboard-1.5.3.png` is the
+same preset on the commit before the change — the six internal metric cards it
+replaced, kept as the "before" frame for the pull request. Both are simulator
+captures, so they need no `.sha256` companion — determinism is asserted by the
+check, not by a hash. Regenerate `dashboard.png` with
+`./sim/build/sim --shot out.ppm --frames 400`, then
+`sips -s format png out.ppm --out dashboard.png`; `make -C sim check` re-runs the
+determinism and tap assertions on the same build (two runs must match, and a
+summary card must land byte-identical on its tab). The check's hot preset peaks
+at 66–71 °C, so the footer's amber state is exercised even though this frame is
+the nominal one.
 
 **Note:** `base.v1.png` was recaptured on 2026-11-15 after the weather card
 landed, so its bytes currently match `base.v2.weather.png`. Use the versioned

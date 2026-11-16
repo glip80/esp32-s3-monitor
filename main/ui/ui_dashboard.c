@@ -1,7 +1,10 @@
 /*
- * Dashboard UI: a header strip, a four-tab body (six metric cards / active Home
+ * Dashboard UI: a header strip, a four-tab body (six summary cards / active Home
  * Assistant devices / camera wall / Mac view) and a tap-through detail view
- * with the last 60 samples of whichever card was touched.
+ * with the last 60 samples of whichever metric card was touched.
+ *
+ * The grid is weather, Wi-Fi and the four feed summaries from ui_sources.c; the
+ * three system numbers it used to spend cards on sit in one muted footer line.
  */
 #include "ui_dashboard.h"
 
@@ -20,17 +23,12 @@
 #include "ui_devices.h"
 #include "ui_icons.h"
 #include "ui_mac.h"
+#include "ui_sources.h"
 #include "ui_theme.h"
 #include "ui_weather.h"
 
 static const char *TAG = "ui";
 
-#define TAB_DASHBOARD 0
-#define TAB_DEVICES   1
-#define TAB_CAMERAS   2
-#define TAB_MAC       3
-#define TAB_AI        4
-#define TAB_COUNT     5
 #define TITLE_W       300
 
 typedef struct {
@@ -45,14 +43,16 @@ static lv_obj_t *s_weather_card;
 static lv_obj_t *s_clock;
 static lv_obj_t *s_dot;
 static lv_obj_t *s_footer_ip;
+static lv_obj_t *s_footer_sys;
 static lv_obj_t *s_footer_ver;
+static bool s_sys_hot;
 static lv_obj_t *s_hint;
 static lv_obj_t *s_chrome;   /* header + footer, hidden on the MAC tab */
 static lv_obj_t *s_tabs;     /* kept on screen, lifted above the MAC view */
 static int s_tab_index;
-static lv_obj_t *s_tab[TAB_COUNT];
-static lv_obj_t *s_tab_label[TAB_COUNT];
-static lv_obj_t *s_page[TAB_COUNT];
+static lv_obj_t *s_tab[UI_TAB_COUNT];
+static lv_obj_t *s_tab_label[UI_TAB_COUNT];
+static lv_obj_t *s_page[UI_TAB_COUNT];
 static bool s_devices_tab;
 static bool s_cameras_tab;
 static bool s_ai_tab;
@@ -409,12 +409,12 @@ static void build_header(lv_obj_t *scr)
 static void set_tab(int index)
 {
     s_tab_index = index;
-    s_devices_tab = (index == TAB_DEVICES);
-    s_cameras_tab = (index == TAB_CAMERAS);
-    s_ai_tab = (index == TAB_AI);
-    const bool mac = (index == TAB_MAC);
+    s_devices_tab = (index == UI_TAB_DEVICES);
+    s_cameras_tab = (index == UI_TAB_CAMERAS);
+    s_ai_tab = (index == UI_TAB_AI);
+    const bool mac = (index == UI_TAB_MAC);
 
-    for (int i = 0; i < TAB_COUNT; i++) {
+    for (int i = 0; i < UI_TAB_COUNT; i++) {
         const bool on = (i == index);
         lv_obj_set_style_bg_opa(s_tab[i], on ? LV_OPA_10 : LV_OPA_TRANSP, 0);
         lv_obj_set_style_text_color(s_tab_label[i], on ? UI_ACCENT : UI_MUTED, 0);
@@ -431,7 +431,7 @@ static void set_tab(int index)
         lv_obj_set_hidden(s_chrome, mac);
     }
     if (s_tabs != NULL) {
-        for (int i = 0; i < TAB_COUNT; i++) {
+        for (int i = 0; i < UI_TAB_COUNT; i++) {
             lv_obj_set_y(s_tab[i], mac ? 4 : UI_TAB_Y);
         }
         if (mac) {
@@ -457,7 +457,7 @@ static void set_tab(int index)
     } else if (s_ai_tab) {
         ui_ai_status(hint, sizeof(hint));
     } else {
-        snprintf(hint, sizeof(hint), "TAP A CARD FOR DETAIL");
+        snprintf(hint, sizeof(hint), "TAP TO OPEN");
     }
     lv_label_set_text(s_hint, hint);
 
@@ -475,9 +475,9 @@ static void on_tab_clicked(lv_event_t *e)
 
 static void build_tabs(lv_obj_t *scr)
 {
-    static const char *text[TAB_COUNT] = {"DASHBOARD", "DEVICES", "CAMERAS", "MAC", "AI"};
+    static const char *text[UI_TAB_COUNT] = {"DASHBOARD", "DEVICES", "CAMERAS", "MAC", "AI"};
 
-    for (int i = 0; i < TAB_COUNT; i++) {
+    for (int i = 0; i < UI_TAB_COUNT; i++) {
         s_tab[i] = lv_button_create(scr);
         lv_obj_set_size(s_tab[i], UI_TAB_W, UI_TAB_H);
         lv_obj_set_pos(s_tab[i], UI_MARGIN + i * (UI_TAB_W + 8), UI_TAB_Y);
@@ -519,6 +519,15 @@ static void build_footer(lv_obj_t *scr)
     lv_label_set_text(s_footer_ip, "no link");
     lv_obj_set_pos(s_footer_ip, UI_MARGIN, UI_FOOTER_Y);
 
+    /* The three numbers that used to own whole cards. Centred between the
+       address and the build so it reads as chrome, not as a value you act on. */
+    s_footer_sys = lv_label_create(scr);
+    lv_obj_set_style_text_font(s_footer_sys, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(s_footer_sys, UI_MUTED, 0);
+    lv_obj_set_style_text_letter_space(s_footer_sys, 1, 0);
+    lv_label_set_text(s_footer_sys, "SYS --");
+    lv_obj_align(s_footer_sys, LV_ALIGN_TOP_MID, 0, UI_FOOTER_Y);
+
     /* Which build is on the panel. The console prints the release at boot, but
        the panel is what you look at when the console is not attached, so the
        build number (git commit count) sits in the footer. */
@@ -553,6 +562,43 @@ static void update_header(const monitor_snapshot_t *s)
         lv_label_set_text(s_footer_ip, "no link");
         lv_obj_set_style_bg_color(s_dot, UI_ERR, 0);
     }
+
+    /* SoC temperature, free internal heap, whole days up. One line instead of
+       three cards, one field at a time: a missing SoC sample must not hide the
+       heap and the uptime behind it. The degree sign is an escape so this file
+       stays ASCII. */
+    char temp[24];
+    if (s->valid[METRIC_SOC_TEMP]) {
+        snprintf(temp, sizeof(temp), "%.0f\u00b0C", (double)s->now[METRIC_SOC_TEMP]);
+    } else {
+        snprintf(temp, sizeof(temp), "--\u00b0C");
+    }
+    char heap[16];
+    if (s->valid[METRIC_HEAP]) {
+        snprintf(heap, sizeof(heap), "%.0fK", (double)s->now[METRIC_HEAP]);
+    } else {
+        snprintf(heap, sizeof(heap), "--K");
+    }
+    char up[16];
+    if (s->valid[METRIC_UPTIME]) {
+        snprintf(up, sizeof(up), "%uD", (unsigned)(s->uptime_s / 86400u));
+    } else {
+        snprintf(up, sizeof(up), "--D");
+    }
+    char sys[64];
+    snprintf(sys, sizeof(sys), "SYS %s %s %s", temp, heap, up);
+    const char *sys_now = lv_label_get_text(s_footer_sys);
+    if (sys_now == NULL || strcmp(sys_now, sys) != 0) {
+        lv_label_set_text(s_footer_sys, sys);
+    }
+
+    /* The only hot-state colour left on the dashboard: the SoC card went, so the
+       footer takes over its 65 C bar. */
+    const bool hot = s->now[METRIC_SOC_TEMP] >= 65.0f;
+    if (hot != s_sys_hot) {
+        s_sys_hot = hot;
+        lv_obj_set_style_text_color(s_footer_sys, hot ? UI_WARN : UI_MUTED, 0);
+    }
 }
 
 static void update_cards(const monitor_snapshot_t *s)
@@ -575,8 +621,6 @@ static void update_cards(const monitor_snapshot_t *s)
         lv_color_t color = UI_TEXT;
         if (id == METRIC_RSSI) {
             color = (s->now[id] > -67.0f) ? UI_OK : (s->now[id] > -78.0f) ? UI_WARN : UI_ERR;
-        } else if (id == METRIC_SOC_TEMP) {
-            color = (s->now[id] < 65.0f) ? UI_TEXT : UI_WARN;
         }
         lv_obj_set_style_text_color(c->value, color, 0);
     }
@@ -585,17 +629,17 @@ static void update_cards(const monitor_snapshot_t *s)
 static void on_refresh_timer(lv_timer_t *t)
 {
     (void)t;
-    if (s_tab_index != TAB_MAC) {
+    if (s_tab_index != UI_TAB_MAC) {
         monitor_metrics_lock();
         const monitor_snapshot_t *s = monitor_metrics_snapshot();
         update_header(s);
-        if (s_tab_index == TAB_DASHBOARD) {
+        if (s_tab_index == UI_TAB_DASHBOARD) {
             update_cards(s);
         }
         monitor_metrics_unlock();
     }
 
-    if (s_tab_index == TAB_MAC) {
+    if (s_tab_index == UI_TAB_MAC) {
         ui_mac_refresh();
         if (s_detail != NULL) {
             update_detail();
@@ -628,6 +672,9 @@ static void on_refresh_timer(lv_timer_t *t)
             lv_label_set_text(s_hint, hint);
         }
     } else {
+        /* Two feeds behind their own locks: both take the metrics lock out of
+           the picture, so they run after it is released. */
+        ui_sources_refresh();
         ui_weather_refresh();
     }
 
@@ -683,24 +730,26 @@ static void build_screen(void)
     build_header(s_chrome);
     build_tabs(s_tabs);
 
-    s_page[TAB_DASHBOARD] = build_page(scr);
-    for (int i = 0; i < METRIC_COUNT; i++) {
-        const int col = i % 3;
-        const int row = i / 3;
-        if ((metric_id_t)i == METRIC_REMOTE) {
-            /* The unused remote card is where the weather lives. */
-            s_weather_card = ui_weather_create(s_page[TAB_DASHBOARD],
-                                               col * (UI_CARD_W + UI_GAP),
-                                               row * (UI_CARD_H + UI_GAP),
-                                               UI_CARD_W, UI_CARD_H);
-            continue;
-        }
-        create_card(s_page[TAB_DASHBOARD], (metric_id_t)i, col, row);
-    }
+    s_page[UI_TAB_DASHBOARD] = build_page(scr);
 
-    s_page[TAB_DEVICES] = ui_devices_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
-    s_page[TAB_CAMERAS] = ui_cameras_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
-    s_page[TAB_AI] = ui_ai_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
+    /* Row 0: weather, Wi-Fi, cameras. Row 1: devices, the Mac, the assistant.
+       Each cell is positioned in page coordinates, so the column and row steps
+       are the card size plus one gap. */
+    lv_obj_t *dash = s_page[UI_TAB_DASHBOARD];
+    const int col_step = UI_CARD_W + UI_GAP;
+    const int row_step = UI_CARD_H + UI_GAP;
+
+    s_weather_card = ui_weather_create(dash, 0, 0, UI_CARD_W, UI_CARD_H);
+    create_card(dash, METRIC_RSSI, 1, 0);
+    ui_sources_create(dash, UI_SOURCE_CAMERAS, 2 * col_step, 0, UI_CARD_W, UI_CARD_H);
+
+    ui_sources_create(dash, UI_SOURCE_DEVICES, 0, row_step, UI_CARD_W, UI_CARD_H);
+    ui_sources_create(dash, UI_SOURCE_MAC, col_step, row_step, UI_CARD_W, UI_CARD_H);
+    ui_sources_create(dash, UI_SOURCE_AI, 2 * col_step, row_step, UI_CARD_W, UI_CARD_H);
+
+    s_page[UI_TAB_DEVICES] = ui_devices_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
+    s_page[UI_TAB_CAMERAS] = ui_cameras_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
+    s_page[UI_TAB_AI] = ui_ai_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
 
     build_footer(s_chrome);
 
@@ -708,9 +757,9 @@ static void build_screen(void)
     (void)ui_mac_create(scr);
 
 #if CONFIG_MONITOR_UI_START_MAC
-    set_tab(TAB_MAC);
+    set_tab(UI_TAB_MAC);
 #else
-    set_tab(TAB_DASHBOARD);
+    set_tab(UI_TAB_DASHBOARD);
 #endif
 }
 
@@ -727,7 +776,7 @@ static void selftest_click(lv_timer_t *t)
 
 void ui_dashboard_set_tab(int index)
 {
-    if (index >= 0 && index < TAB_COUNT) {
+    if (index >= 0 && index < UI_TAB_COUNT) {
         set_tab(index);
     }
 }
