@@ -20,6 +20,7 @@ from app.clock import FakeClock
 from app.main import app
 from app.routes import ai as ai_route
 from app.sessions import SessionStore, Turn
+from app.sources import ai as ai_module
 from app.sources.ai import (
     AI_DEADLINE_S,
     EMOTIONS,
@@ -67,13 +68,23 @@ def sse(chunks: list[str]) -> bytes:
     return ("\n\n".join(lines) + "\n\n").encode()
 
 
-def run_stream(handler, text: str = "Tell me about the ocean", **overrides):
+def run_stream(
+    handler,
+    text: str = "Tell me about the ocean",
+    history: list[Turn] | None = None,
+    **overrides,
+):
     """Collect every normalized event; close the client the source owns."""
 
     async def go():
         source = make_source(handler, **overrides)
         try:
-            return [event async for event in source.stream(text, "panel")]
+            return [
+                event
+                async for event in source.stream(
+                    text, "panel", history if history is not None else []
+                )
+            ]
         finally:
             await source.aclose()
 
@@ -114,7 +125,11 @@ def test_the_request_carries_the_hub_contract():
         seen["body"] = json.loads(request.content)
         return httpx.Response(200, content=sse(["[neutral] Hi"]), headers=SSE_HEADERS)
 
-    run_stream(handler, text="What is the sea?")
+    run_stream(
+        handler,
+        text="What is the sea?",
+        history=[Turn("earlier question", "earlier answer")],
+    )
 
     assert seen["url"] == f"{URL}/v1/chat/completions"
     assert seen["auth"] == f"Bearer {KEY}"
@@ -124,10 +139,41 @@ def test_the_request_carries_the_hub_contract():
     assert body["max_tokens"] == 120
     assert body["temperature"] == 0.7
     assert body["chat_template_kwargs"] == {"enable_thinking": False}
-    assert [message["role"] for message in body["messages"]] == ["system", "user"]
-    assert "Pixl, the test panel" in body["messages"][0]["content"]
-    assert "emotion tag" in body["messages"][0]["content"]
-    assert body["messages"][1]["content"] == "What is the sea?"
+    messages = body["messages"]
+    assert [message["role"] for message in messages] == [
+        "system",
+        "user",
+        "assistant",
+        "user",
+    ]
+    assert "Pixl, the test panel" in messages[0]["content"]
+    assert "emotion tag" in messages[0]["content"]
+    assert messages[1] == {"role": "user", "content": "earlier question"}
+    assert messages[2] == {"role": "assistant", "content": "earlier answer"}
+    assert messages[3]["content"] == "What is the sea?"
+    # The new prompt is the last message and is not duplicated into history.
+    assert [message["content"] for message in messages].count("What is the sea?") == 1
+
+
+def test_a_nine_turn_history_replays_only_the_last_eight():
+    seen: dict = {}
+    history = [Turn(f"question {index}", f"answer {index}") for index in range(9)]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, content=sse(["[neutral] ok"]), headers=SSE_HEADERS)
+
+    run_stream(handler, text="next question", history=history)
+
+    messages = seen["body"]["messages"]
+    assert len(messages) == 1 + 2 * 8 + 1
+    assert messages[0]["role"] == "system"
+    assert messages[1] == {"role": "user", "content": "question 1"}
+    assert messages[2] == {"role": "assistant", "content": "answer 1"}
+    assert messages[-2] == {"role": "assistant", "content": "answer 8"}
+    assert messages[-1] == {"role": "user", "content": "next question"}
+    assert all("question 0" not in message["content"] for message in messages)
+    assert all("answer 0" not in message["content"] for message in messages)
 
 
 def test_a_reply_without_a_tag_defaults_to_neutral():
@@ -169,6 +215,42 @@ def test_an_unknown_tag_becomes_neutral_and_is_stripped():
     assert kinds(events) == ["emotion", "delta", "done"]
     assert events[0].value == "neutral"
     assert events[1].value == "Hi"
+
+
+def test_a_tagless_reply_strips_its_leading_whitespace():
+    events = run_stream(
+        lambda request: httpx.Response(
+            200, content=sse(["   Hello there"]), headers=SSE_HEADERS
+        )
+    )
+
+    assert kinds(events) == ["emotion", "delta", "done"]
+    assert events[0].value == "neutral"
+    assert events[1].value == "Hello there"
+
+
+def test_a_sixteen_character_tag_body_is_still_a_tag():
+    events = run_stream(
+        lambda request: httpx.Response(
+            200, content=sse(["[abcdefghijklmnop] Hi"]), headers=SSE_HEADERS
+        )
+    )
+
+    assert kinds(events) == ["emotion", "delta", "done"]
+    assert events[0].value == "neutral"
+    assert events[1].value == "Hi"
+
+
+def test_a_seventeen_character_bracket_run_is_text():
+    events = run_stream(
+        lambda request: httpx.Response(
+            200, content=sse(["[abcdefghijklmnopq] Hi"]), headers=SSE_HEADERS
+        )
+    )
+
+    assert kinds(events) == ["emotion", "delta", "done"]
+    assert events[0].value == "neutral"
+    assert events[1].value == "[abcdefghijklmnopq] Hi"
 
 
 def test_an_empty_reply_still_settles_neutral_and_done():
@@ -223,7 +305,7 @@ def test_a_connect_error_is_unavailable_and_hides_the_key():
         source = make_source(handler)
         try:
             with pytest.raises(AiUnavailable) as caught:
-                await source.stream("hi", "panel").start()
+                await source.stream("hi", "panel", []).start()
             return caught.value
         finally:
             await source.aclose()
@@ -243,7 +325,7 @@ def test_a_non_200_is_unavailable_and_keeps_the_body_out():
         source = make_source(handler)
         try:
             with pytest.raises(AiUnavailable) as caught:
-                await source.stream("hi", "panel").start()
+                await source.stream("hi", "panel", []).start()
             return caught.value
         finally:
             await source.aclose()
@@ -259,7 +341,7 @@ def test_a_hub_without_an_ai_url_is_unavailable():
 
     try:
         with pytest.raises(AiUnavailable):
-            source.stream("hi", "panel")
+            source.stream("hi", "panel", [])
     finally:
         asyncio.run(source.aclose())
 
@@ -269,7 +351,7 @@ def test_an_ai_url_without_a_scheme_is_unavailable():
 
     try:
         with pytest.raises(AiUnavailable):
-            source.stream("hi", "panel")
+            source.stream("hi", "panel", [])
     finally:
         asyncio.run(source.aclose())
 
@@ -294,6 +376,7 @@ def test_the_emotion_vocabulary_matches_the_panel():
 def test_events_serialize_to_the_panel_protocol():
     assert AiEvent.emotion("curious").to_sse() == 'data: {"emotion":"curious"}\n\n'
     assert AiEvent.delta("Hi").to_sse() == 'data: {"delta":"Hi"}\n\n'
+    assert AiEvent.error("upstream").to_sse() == 'data: {"error":"upstream"}\n\n'
     assert AiEvent.done().to_sse() == "data: [DONE]\n\n"
 
 
@@ -305,7 +388,7 @@ def test_the_stream_is_an_async_iterator():
     )
 
     async def go() -> None:
-        stream = source.stream("hi", "panel")
+        stream = source.stream("hi", "panel", [])
         try:
             assert isinstance(stream, AsyncIterator)
             assert await anext(stream) == AiEvent.emotion("happy")
@@ -343,7 +426,7 @@ def test_closing_the_stream_cancels_the_upstream_request():
             )
         )
         try:
-            stream = source.stream("hi", "panel")
+            stream = source.stream("hi", "panel", [])
             await stream.start()
             iterator = stream.__aiter__()
             first = await anext(iterator)
@@ -353,6 +436,74 @@ def test_closing_the_stream_cancels_the_upstream_request():
             await source.aclose()
 
     assert asyncio.run(go()) == AiEvent.emotion("happy")
+    assert tracked.closed is True
+
+
+class _BreakAfterOneChunk(httpx.AsyncByteStream):
+    """One content chunk, then the transport reports a read failure."""
+
+    async def __aiter__(self):
+        yield b'data: {"choices":[{"delta":{"content":"[neutral] partial"}}]}\n\n'
+        raise httpx.ReadError("connection reset")
+
+    async def aclose(self) -> None:
+        pass
+
+
+def test_a_mid_stream_break_yields_partial_deltas_then_an_error():
+    events = run_stream(
+        lambda request: httpx.Response(
+            200, stream=_BreakAfterOneChunk(), headers=SSE_HEADERS
+        )
+    )
+
+    assert kinds(events) == ["emotion", "delta", "error"]
+    assert events[0].value == "neutral"
+    assert events[1].value == "partial"
+    assert events[2] == AiEvent.error("upstream")
+    assert "done" not in kinds(events)
+
+
+class _SlowStream(httpx.AsyncByteStream):
+    """A stream that keeps sending, so only the wall clock can stop it."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def __aiter__(self):
+        for _ in range(200):
+            yield b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n'
+            await asyncio.sleep(0.01)
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+def test_a_wall_clock_deadline_ends_the_turn_with_an_error(monkeypatch):
+    tracked = _SlowStream()
+
+    async def go() -> list[AiEvent]:
+        source = make_source(
+            lambda request: httpx.Response(
+                200, stream=tracked, headers=SSE_HEADERS
+            )
+        )
+        try:
+            stream = source.stream("hi", "panel", [])
+            await stream.start()
+            # start() fixed the transport timeout at the real deadline; shorten
+            # only the wall-clock guard so this test isolates that path.
+            monkeypatch.setattr(ai_module, "AI_DEADLINE_S", 0.05)
+            return [event async for event in stream]
+        finally:
+            await source.aclose()
+
+    events = asyncio.run(go())
+
+    assert events[0] == AiEvent.emotion("neutral")
+    assert any(event.kind == "delta" for event in events)
+    assert events[-1] == AiEvent.error("upstream")
+    assert "done" not in kinds(events)
     assert tracked.closed is True
 
 
@@ -432,6 +583,77 @@ def test_chat_streams_the_normalized_events_and_stores_the_turn(wire, store):
     assert store.get("panel") == [
         Turn("Tell me about the ocean", "The ocean covers 70%.")
     ]
+
+
+def test_the_route_replays_the_last_eight_stored_turns(wire, store):
+    for index in range(9):
+        store.append("panel", f"question {index}", f"answer {index}")
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, content=sse(["[neutral] ok"]), headers=SSE_HEADERS)
+
+    wire(handler)
+    response = client.post("/api/v1/ai/chat", json={"text": "next"}, headers=AUTH)
+
+    assert response.status_code == 200
+    messages = seen["body"]["messages"]
+    assert len(messages) == 1 + 2 * 8 + 1
+    assert messages[0]["role"] == "system"
+    assert messages[1] == {"role": "user", "content": "question 1"}
+    assert messages[2] == {"role": "assistant", "content": "answer 1"}
+    assert messages[-1] == {"role": "user", "content": "next"}
+    assert all("question 0" not in message["content"] for message in messages)
+
+
+def test_a_cut_turn_shows_the_error_and_is_not_stored(wire, store):
+    wire(
+        lambda request: httpx.Response(
+            200, stream=_BreakAfterOneChunk(), headers=SSE_HEADERS
+        )
+    )
+
+    response = client.post("/api/v1/ai/chat", json={"text": "hi"}, headers=AUTH)
+
+    assert response.status_code == 200
+    assert response.text == (
+        'data: {"emotion":"neutral"}\n\n'
+        'data: {"delta":"partial"}\n\n'
+        'data: {"error":"upstream"}\n\n'
+    )
+    assert "[DONE]" not in response.text
+    assert store.get("panel") == []
+
+
+def test_a_history_read_failure_uses_an_empty_transcript(
+    monkeypatch, tmp_path, caplog
+):
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, content=sse(["[neutral] Hi"]), headers=SSE_HEADERS)
+
+    source = make_source(handler)
+    monkeypatch.setattr(ai_route, "ai_source", source)
+    monkeypatch.setattr(ai_route, "session_store", SessionStore(tmp_path))
+    try:
+        with caplog.at_level(logging.WARNING, logger="app.routes.ai"):
+            response = client.post(
+                "/api/v1/ai/chat", json={"text": "hi"}, headers=AUTH
+            )
+    finally:
+        asyncio.run(source.aclose())
+
+    assert response.status_code == 200
+    assert [message["role"] for message in seen["body"]["messages"]] == [
+        "system",
+        "user",
+    ]
+    assert any(
+        "ai history read failed" in record.getMessage() for record in caplog.records
+    )
 
 
 def test_chat_answers_503_when_omlx_is_down(wire):
@@ -516,7 +738,7 @@ def test_the_key_never_reaches_a_log_line(caplog):
     async def go() -> None:
         source = make_source(fail)
         with pytest.raises(AiUnavailable):
-            await source.stream("hi", "panel").start()
+            await source.stream("hi", "panel", []).start()
         await source.aclose()
 
     with caplog.at_level(logging.DEBUG, logger="app.sources.ai"):

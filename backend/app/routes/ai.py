@@ -57,12 +57,24 @@ def _remember(text: str, reply: str) -> None:
         logger.warning("ai session append failed: %s", type(exc).__name__)
 
 
+def _history() -> list[Turn]:
+    """The stored transcript to replay; a read failure is an empty history."""
+
+    try:
+        return session_store.get(PANEL_SESSION_ID)
+    except (sqlite3.Error, OSError) as exc:
+        logger.warning("ai history read failed: %s", type(exc).__name__)
+        return []
+
+
 async def _sse_events(stream: AiStream, text: str) -> AsyncIterator[str]:
-    """Forward each event and, on a finished turn, store it once.
+    """Forward each event and, only on ``done``, store the turn once.
 
     The reply is persisted when ``done`` is seen, before the panel is told the
-    turn ended. ``finally`` closes the upstream response, so a panel that goes
-    away mid-answer stops the oMLX request too.
+    turn ended. An ``error`` event is a cut turn: it closes the stream with no
+    store write, so a truncated answer never enters the transcript.
+    ``finally`` closes the upstream response, so a panel that goes away
+    mid-answer stops the oMLX request too.
     """
 
     parts: list[str] = []
@@ -86,7 +98,7 @@ def _turn_document(turn: Turn) -> dict[str, str]:
 @router.post("/ai/chat")
 async def chat(body: ChatRequest) -> Response:
     try:
-        stream = ai_source.stream(body.text, PANEL_SESSION_ID)
+        stream = ai_source.stream(body.text, PANEL_SESSION_ID, _history())
         await stream.start()
     except AiUnavailable:
         return _error(503, "ai_unavailable", "oMLX is unreachable")

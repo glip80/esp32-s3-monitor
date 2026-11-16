@@ -12,14 +12,16 @@ Authorization header: it is not logged, not echoed in an error message and not
 part of the request body.
 """
 
+import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 import httpx
 
+from ..sessions import TURNS_KEPT, Turn
 from ..settings import Settings, settings
 
 logger = logging.getLogger(__name__)
@@ -28,8 +30,7 @@ logger = logging.getLogger(__name__)
 # learns that the turn ended instead of timing out on its own.
 AI_DEADLINE_S = 50.0
 
-# The panel never shows a bracket word longer than this; a longer run is text,
-# not a tag (same window as the firmware's parser).
+# A tag body is at most this long; a longer bracket run is ordinary text.
 MAX_TAG_SCAN = 16
 
 DEFAULT_PERSONA = "Pixl, the face on a 7-inch home instrument panel"
@@ -56,7 +57,7 @@ def system_prompt(persona: str) -> str:
 class AiEvent:
     """One normalized event of a chat turn."""
 
-    kind: Literal["emotion", "delta", "done"]
+    kind: Literal["emotion", "delta", "done", "error"]
     value: str = ""
 
     @classmethod
@@ -70,6 +71,10 @@ class AiEvent:
     @classmethod
     def done(cls) -> "AiEvent":
         return cls("done")
+
+    @classmethod
+    def error(cls, code: str) -> "AiEvent":
+        return cls("error", code)
 
     def to_sse(self) -> str:
         """The wire form: a data-only SSE line, then a blank separator."""
@@ -160,10 +165,10 @@ class _Normalizer:
         if text[start] != "[":
             return self._decide("neutral", text)
 
-        close = text.find("]", start + 1, start + 1 + MAX_TAG_SCAN)
+        close = text.find("]", start + 1, start + 2 + MAX_TAG_SCAN)
         if close < 0:
-            if len(text) - start > MAX_TAG_SCAN:
-                # A bracket run this long cannot be a tag; it is text.
+            if len(text) - start - 1 > MAX_TAG_SCAN:
+                # More than a tag body without a close: this is text.
                 return self._decide("neutral", text)
             return []  # the tag may still be arriving
 
@@ -187,6 +192,9 @@ class _Normalizer:
     def _decide(self, emotion: str, text: str) -> list[AiEvent]:
         self._settled = True
         self._pending = ""
+        # A tag-less reply can start with the whitespace that would have
+        # preceded a tag; strip it exactly as _settle strips before '['.
+        text = text.lstrip(" \n\t\r")
         events = [AiEvent.emotion(emotion)]
         if text:
             self.chars += len(text)
@@ -273,27 +281,41 @@ class AiStream:
         response = self._response
         assert response is not None
         normalizer = _Normalizer()
+        broke = False
 
         try:
             try:
-                async for line in response.aiter_lines():
-                    payload = _sse_payload(line)
-                    if payload is None:
-                        continue
-                    if payload == "[DONE]":
-                        break
-                    piece = _delta_content(payload)
-                    if piece is None:
-                        continue
-                    for event in normalizer.feed(piece):
-                        yield event
+                async with asyncio.timeout(AI_DEADLINE_S):
+                    async for line in response.aiter_lines():
+                        payload = _sse_payload(line)
+                        if payload is None:
+                            continue
+                        if payload == "[DONE]":
+                            break
+                        piece = _delta_content(payload)
+                        if piece is None:
+                            continue
+                        for event in normalizer.feed(piece):
+                            yield event
+            except TimeoutError:
+                # The transport timeout is the second guard; this catches a
+                # stream that trickles past the wall-clock deadline.
+                logger.warning(
+                    "oMLX stream exceeded the %g s deadline", AI_DEADLINE_S
+                )
+                broke = True
             except (httpx.HTTPError, httpx.StreamError, ValueError) as exc:
                 # The headers are long gone; end the turn with what arrived
-                # instead of raising through the response.
+                # and tell the panel it was cut, instead of raising through
+                # the response.
                 logger.warning("oMLX stream broke: %s", type(exc).__name__)
+                broke = True
 
             for event in normalizer.finish():
                 yield event
+            if broke:
+                yield AiEvent.error("upstream")
+                return
             yield AiEvent.done()
             logger.debug(
                 "ai: session %s streamed %d chars",
@@ -357,24 +379,29 @@ class AiSource:
             headers["Authorization"] = f"Bearer {self._key.strip()}"
         return headers
 
-    def _body(self, text: str) -> dict[str, object]:
+    def _body(self, text: str, history: Sequence[Turn]) -> dict[str, object]:
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": system_prompt(self._persona)}
+        ]
+        for turn in list(history)[-TURNS_KEPT:]:
+            messages.append({"role": "user", "content": turn.user})
+            messages.append({"role": "assistant", "content": turn.assistant})
+        messages.append({"role": "user", "content": text})
         return {
             "model": self._model,
-            "messages": [
-                {"role": "system", "content": system_prompt(self._persona)},
-                {"role": "user", "content": text},
-            ],
+            "messages": messages,
             "max_tokens": self._max_tokens,
             "temperature": self._temperature,
             "stream": True,
             "chat_template_kwargs": {"enable_thinking": False},
         }
 
-    def stream(self, text: str, session_id: str) -> AiStream:
+    def stream(self, text: str, session_id: str, history: Sequence[Turn]) -> AiStream:
         """Start a chat turn; nothing is sent until ``start()`` runs.
 
-        ``session_id`` only names the turn in debug logs: oMLX gets the persona
-        and the new text, while the hub keeps the transcript in SQLite.
+        ``history`` is the stored transcript (at most eight turns); it becomes
+        user/assistant pairs between the system prompt and the new text.
+        ``session_id`` names the turn in debug logs only.
         """
 
         if not self._url:
@@ -385,7 +412,7 @@ class AiSource:
             self._client_or_create(),
             f"{self._url}/v1/chat/completions",
             self._headers(),
-            self._body(text),
+            self._body(text, history),
             session_id,
         )
 
