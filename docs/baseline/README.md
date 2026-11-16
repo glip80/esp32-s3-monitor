@@ -22,9 +22,12 @@ the matching cameras capture, and `docs/baseline/dashboard.png` the dashboard.
 `dashboard.png` is the simulator's view of the dashboard at the nominal preset:
 the 2×3 grid (weather, Wi-Fi signal, cameras / devices, Mac, AI), the four
 summary cards with their sub-lines, and the centred `SYS 47°C 26K 0D` footer
-line between the IP address and the build string. It is a simulator capture, so
-it needs no `.sha256` companion — determinism is asserted by the check, not by a
-hash. Regenerate it with `./sim/build/sim --shot out.ppm --frames 400`, then
+line between the IP address and the build string. `dashboard-1.5.3.png` is the
+same preset on the commit before the change — the six internal metric cards it
+replaced, kept as the "before" frame for the pull request. Both are simulator
+captures, so they need no `.sha256` companion — determinism is asserted by the
+check, not by a hash. Regenerate `dashboard.png` with
+`./sim/build/sim --shot out.ppm --frames 400`, then
 `sips -s format png out.ppm --out dashboard.png`; `make -C sim check` re-runs the
 determinism and tap assertions on the same build (two runs must match, and a
 summary card must land byte-identical on its tab). The check's hot preset peaks
