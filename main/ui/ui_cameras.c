@@ -52,6 +52,7 @@ static int s_count;
    the header, the tab strip and the footer as well as the wall. */
 static int s_detail_index = -1;
 static lv_obj_t *s_detail;
+static lv_obj_t *s_detail_frame;
 static lv_obj_t *s_detail_img;
 static lv_obj_t *s_detail_glyph;
 static lv_obj_t *s_detail_note;
@@ -103,6 +104,7 @@ static void close_detail(void)
         lv_obj_delete(s_detail);
     }
     s_detail = NULL;
+    s_detail_frame = NULL;
     s_detail_img = NULL;
     s_detail_glyph = NULL;
     s_detail_note = NULL;
@@ -227,16 +229,26 @@ static void open_detail(int index)
     lv_obj_set_style_text_letter_space(back_label, 1, 0);
     lv_obj_center(back_label);
 
-    s_detail_img = lv_image_create(s_detail);
+    /* The frame, not the image, owns the rounded corners: clip_corner masks an
+       object's children, so the still is clipped by its parent the same way the
+       wall tiles are. The 1 px ring then survives on all four sides. */
+    s_detail_frame = lv_obj_create(s_detail);
+    lv_obj_remove_style_all(s_detail_frame);
+    lv_obj_set_size(s_detail_frame, DETAIL_W, DETAIL_H);
+    lv_obj_align(s_detail_frame, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_pad_all(s_detail_frame, 0, 0);
+    lv_obj_set_scrollable(s_detail_frame, false);
+    lv_obj_set_style_radius(s_detail_frame, 16, 0);
+    lv_obj_set_style_clip_corner(s_detail_frame, true, 0);
+    lv_obj_set_style_border_width(s_detail_frame, 1, 0);
+    lv_obj_set_style_border_color(s_detail_frame, UI_LINE, 0);
+
+    s_detail_img = lv_image_create(s_detail_frame);
     lv_image_set_src(s_detail_img, &t->dsc);
-    lv_obj_set_size(s_detail_img, DETAIL_W, DETAIL_H);
+    lv_obj_set_size(s_detail_img, DETAIL_W - 2, DETAIL_H - 2);
     lv_image_set_inner_align(s_detail_img, LV_IMAGE_ALIGN_STRETCH);
-    lv_obj_align(s_detail_img, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_center(s_detail_img);
     lv_image_set_antialias(s_detail_img, true);
-    lv_obj_set_style_radius(s_detail_img, 12, 0);
-    lv_obj_set_style_clip_corner(s_detail_img, true, 0);
-    lv_obj_set_style_border_width(s_detail_img, 1, 0);
-    lv_obj_set_style_border_color(s_detail_img, UI_LINE, 0);
 
     s_detail_glyph = ui_icon_create(s_detail, UI_ICON_CAMERA, 64, UI_MUTED);
     lv_obj_align(s_detail_glyph, LV_ALIGN_CENTER, 0, -10);
