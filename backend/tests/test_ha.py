@@ -11,20 +11,11 @@ import pytest
 from app.cache import SectionCache
 from app.clock import FakeClock
 from app.models import DevicesSection
-from app.sources.ha import HaPoller, HaSource, ha_configured
+from app.sources.ha import KIND_RANK, HaPoller, HaSource, ha_configured
 
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "ha_states.json"
+PARITY_FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "ha_parity_states.json"
 TOKEN = "fixture-ha-token"
-
-KIND_RANK = {
-    "load": 0,
-    "cover": 1,
-    "media": 2,
-    "climate": 3,
-    "sensor": 4,
-    "lock": 5,
-    "vacuum": 6,
-}
 
 
 def states() -> list[dict]:
@@ -70,7 +61,14 @@ def test_filters_and_sorts(ha_source, clock):
     ids = [item.entity_id for item in section.items]
 
     assert "switch.boiler_child_lock" not in ids
-    assert ids[0] == "light.kitchen"
+    assert ids == [
+        "light.kitchen",
+        "cover.garage",
+        "binary_sensor.door",
+        "switch.boiler",
+        "lock.front",
+    ]
+    assert [KIND_RANK[item.kind] for item in section.items] == [0, 1, 4, 0, 5]
     assert section.active_total == 3
     assert section.total == 5
 
@@ -82,11 +80,38 @@ def test_filters_and_sorts(ha_source, clock):
     assert by_id["switch.boiler"].active is False
     assert by_id["lock.front"].active is False
 
-    keys = [
-        (not item.active, KIND_RANK[item.kind], item.name.casefold())
-        for item in section.items
+
+def test_firmware_activity_and_unavailable_ordering(clock, cache):
+    payload = json.loads(PARITY_FIXTURE.read_text())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload)
+
+    section = asyncio.run(make_source(handler, clock, cache).poll(clock))
+    ids = [item.entity_id for item in section.items]
+
+    # Active band (cover, media, climate, vacuum ranks), then idle (load,
+    # lock), then the unavailable load - after the idle lock despite its rank.
+    assert ids == [
+        "cover.shutter",
+        "media_player.tv",
+        "climate.living",
+        "vacuum.roomba",
+        "switch.idle",
+        "lock.front",
+        "switch.offline",
     ]
-    assert keys == sorted(keys)
+    by_id = {item.entity_id: item for item in section.items}
+    assert by_id["climate.living"].active is True
+    assert by_id["media_player.tv"].active is True
+    assert by_id["cover.shutter"].active is True
+    assert by_id["vacuum.roomba"].active is True
+    assert by_id["switch.idle"].active is False
+    assert by_id["lock.front"].active is False
+    assert by_id["switch.offline"].available is False
+    assert by_id["switch.offline"].active is False
+    assert section.total == 7
+    assert section.active_total == 4
 
 
 def test_successful_poll_publishes_a_live_section(ha_source, cache, clock):
@@ -230,6 +255,31 @@ def test_items_are_capped_but_the_totals_describe_the_whole_house(clock, cache):
     assert section.total == 40
     assert section.active_total == 40
     assert cache.view(clock).value.total == 40
+
+
+def test_climate_turn_on_does_not_invent_an_on_state(clock, cache):
+    payload = [
+        {
+            "entity_id": "climate.living",
+            "state": "heat",
+            "attributes": {"friendly_name": "Thermostat"},
+        }
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/states":
+            return httpx.Response(200, json=payload)
+        if request.url.path == "/api/services/climate/turn_on":
+            return httpx.Response(200, json=[])
+        return httpx.Response(500)
+
+    source = make_source(handler, clock, cache)
+    asyncio.run(source.poll(clock))
+    device = asyncio.run(source.call("climate.living", "turn_on", clock))
+
+    assert device.state == "heat"
+    assert device.active is True
+    assert cache.view(clock).value.items[0].state == "heat"
 
 
 def test_housekeeping_suffixes_are_dropped_case_sensitively(clock, cache):

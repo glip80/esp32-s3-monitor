@@ -205,6 +205,29 @@ def test_ha_5xx_returns_502_and_leaves_the_cache_untouched(client, api):
     assert _cached("light.kitchen").active is True
 
 
+def test_an_action_does_not_refresh_a_stale_section(client, api):
+    app_state.advance_for_tests(60)
+    app_state.devices.invalidate()
+    stale = app_state.devices.view(app_state.clock)
+    rev = app_state.devices.rev
+    assert stale.online is False
+    assert stale.age_s is not None and stale.age_s >= 60
+
+    response = client.post(
+        "/api/v1/actions",
+        json={"entity_id": "light.kitchen", "service": "turn_off"},
+        headers=AUTH,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["item"]["state"] == "off"
+    after = app_state.devices.view(app_state.clock)
+    assert after.online is False
+    assert after.age_s == stale.age_s
+    assert app_state.devices.rev == rev
+    assert _cached("light.kitchen").state == "on"
+
+
 def test_ha_connection_error_returns_502(client, monkeypatch):
     monkeypatch.setattr(
         ha_source,

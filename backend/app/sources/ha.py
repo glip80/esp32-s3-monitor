@@ -33,10 +33,32 @@ HOUSEKEEPING_SUFFIXES = (
     "_do_not_disturb",
 )
 
-# The UI's notion of "doing something": a load that is on, a cover that is
-# open, a player that is playing, a lock that is unlocked, a vacuum cleaning.
-# Anything unavailable or unknown is never active.
-ACTIVE_STATES = frozenset({"on", "open", "playing", "unlocked", "cleaning"})
+# The firmware's ``is_active``: "doing something" is per kind, not a flat set
+# of state names. An unavailable device is never active; the caller applies
+# that gate because the firmware does the same.
+_COVER_ACTIVE = frozenset({"open", "opening", "closing"})
+_MEDIA_ACTIVE = frozenset({"playing", "paused", "buffering"})
+_VACUUM_ACTIVE = frozenset({"cleaning", "returning"})
+
+
+def is_active(kind: DeviceKind, state: str) -> bool:
+    """Mirror ``is_active`` in ``main/net/ha_client.c`` exactly."""
+
+    if kind == "load":
+        return state == "on"
+    if kind == "cover":
+        return state in _COVER_ACTIVE
+    if kind == "climate":
+        return state != "off"
+    if kind == "media":
+        return state in _MEDIA_ACTIVE
+    if kind == "sensor":
+        return state == "on"
+    if kind == "lock":
+        return state == "unlocked"
+    if kind == "vacuum":
+        return state in _VACUUM_ACTIVE
+    return False
 
 DOMAIN_KINDS: dict[str, DeviceKind] = {
     "switch": "load",
@@ -76,22 +98,25 @@ ALLOWED_SERVICES: dict[str, set[str]] = {
     "sensor": set(),
 }
 
-# The state a successful call implies before Home Assistant is read back. A
-# ``None`` value leaves the state alone (a cover stop does not move it).
-OPTIMISTIC_STATE: dict[str, str | None] = {
-    "turn_on": "on",
-    "turn_off": "off",
-    "open_cover": "open",
-    "close_cover": "closed",
-    "stop_cover": None,
-    "media_play": "playing",
-    "media_pause": "paused",
-    "media_stop": "idle",
-    "lock": "locked",
-    "unlock": "unlocked",
-    "start": "cleaning",
-    "pause": "paused",
-    "return_to_base": "returning",
+# The state a successful call implies before Home Assistant is read back,
+# keyed by kind then service. ``None`` leaves the state alone: a cover stop
+# does not move it, and climate has no valid ``on`` state to invent.
+OPTIMISTIC_STATE: dict[str, dict[str, str | None]] = {
+    "load": {"turn_on": "on", "turn_off": "off"},
+    "cover": {"open_cover": "open", "stop_cover": None, "close_cover": "closed"},
+    "media": {
+        "media_play": "playing",
+        "media_pause": "paused",
+        "media_stop": "idle",
+    },
+    "climate": {"turn_on": None, "turn_off": "off"},
+    "lock": {"lock": "locked", "unlock": "unlocked"},
+    "vacuum": {
+        "start": "cleaning",
+        "pause": "paused",
+        "return_to_base": "returning",
+    },
+    "sensor": {},
 }
 
 
@@ -179,16 +204,24 @@ def device_from_state(entry: object) -> Device | None:
         name=name,
         kind=kind,
         state=fit_text(state[:20], 20),
-        active=available and state in ACTIVE_STATES,
+        active=available and is_active(kind, state),
         available=available,
     )
 
 
-def sort_key(device: Device) -> tuple[bool, int, str, str]:
-    """Lit first, then the tile order, then the friendly name."""
+def state_rank(device: Device) -> int:
+    """Firmware band: lit 0, idle 1, stopped reporting 2."""
+
+    if not device.available:
+        return 2
+    return 0 if device.active else 1
+
+
+def sort_key(device: Device) -> tuple[int, int, str, str]:
+    """Stopped reporting last, then lit before idle, then the tile order."""
 
     return (
-        not device.active,
+        state_rank(device),
         KIND_RANK[device.kind],
         device.name.casefold(),
         device.entity_id,
@@ -351,13 +384,13 @@ class HaSource:
 
         # The action succeeded but the entity is not in the current page and
         # the re-read failed; describe what the call implied.
-        state = OPTIMISTIC_STATE.get(service) or ""
+        state = OPTIMISTIC_STATE.get(kind, {}).get(service) or ""
         return Device(
             entity_id=entity_id,
             name=fit_text(entity_id[:40], 40),
             kind=kind,
             state=fit_text(state[:20], 20),
-            active=state in ACTIVE_STATES,
+            active=bool(state) and is_active(kind, state),
             available=True,
         )
 
@@ -369,7 +402,7 @@ class HaSource:
         kind = DOMAIN_KINDS.get(domain)
         if kind is None:
             raise ActionRejected(f"domain {domain!r} is not a device")
-        if service not in ALLOWED_SERVICES[kind]:
+        if service not in ALLOWED_SERVICES.get(kind, frozenset()):
             raise ActionRejected(f"{service!r} is not allowed for {kind}")
         return domain, kind
 
@@ -389,21 +422,29 @@ class HaSource:
         )
 
     def _optimistic(self, device: Device, service: str) -> Device:
-        state = OPTIMISTIC_STATE.get(service)
+        state = OPTIMISTIC_STATE.get(device.kind, {}).get(service)
         if state is None:
             return device.model_copy(update={"available": True})
         return device.model_copy(
             update={
                 "state": state,
-                "active": state in ACTIVE_STATES,
+                "active": is_active(device.kind, state),
                 "available": True,
             }
         )
 
     def _publish_item(self, device: Device, now: float | Clock) -> None:
-        """Replace one cached item, keeping the full-set totals coherent."""
+        """Replace one cached item, keeping the full-set totals coherent.
 
-        section = self._section(now)
+        An action proves Home Assistant answered *this* call, not that the
+        ``/api/states`` poll is healthy. Publishing here would stamp a fresh
+        age on a stale section, so it happens only while the section is online.
+        """
+
+        view = self._cache.view(now)
+        if not view.online:
+            return
+        section = view.value
         if section is None:
             return
         previous = next(
