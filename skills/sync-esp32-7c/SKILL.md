@@ -44,7 +44,10 @@ python -m serial.tools.list_ports -v     # node + VID:PID + description, inside 
 ```
 
 In a project with a helper Makefile (`esp32-s3-monitor`), `make ports` prints the
-same, and `make flash` auto-detects when exactly one port exists.
+same, and `make flash` auto-detects when exactly one port exists. `make provision`
+is the third helper there: render Wi-Fi, Home Assistant and oMLX credentials from
+the environment into the gitignored `sdkconfig`, so a reflash never needs
+`menuconfig` or a hand-copied secret.
 
 The trailing digits of `usbmodem*` change with the hub and socket — copy the
 current path, never hardcode one from an earlier session.
@@ -111,11 +114,36 @@ bootloader to the other app slot and boot the old firmware.
   image: the 7C's 7" backlight can exceed a Mac USB port's budget. Power from
   the DC jack (7–36 V) and keep USB attached for data.
 - **Erase after a partition-table or flash-size change**, not after every build:
-  `idf.py erase-flash` (or `make erase`) then flash. This wipes NVS, so Wi-Fi
-  credentials and stored settings are lost and must be re-entered.
+  `idf.py erase-flash` (or `make erase`) then flash. This wipes NVS, so runtime
+  settings — and any credential a project keeps there — are lost. Credentials the
+  firmware reads at *compile* time survive: on `esp32-s3-monitor` Wi-Fi comes from
+  `CONFIG_MONITOR_WIFI_*` in `sdkconfig` (`make provision`), so an erase does not
+  cost a re-provision. Check which kind a project uses before re-entering anything.
 - Once the board runs firmware with OTA, a USB cable is not needed for every
   change; OTA is the faster loop after the first USB flash has established the
   partition layout.
+
+### Verify the boot without a TTY
+
+`Hash of data verified` is printed per image and proves nothing about `app_main`.
+With no TTY available, reset through the USB serial control lines and capture a
+few seconds of console inside the IDF environment:
+
+```sh
+source ~/.espressif/tools/activate_idf_v5.5.6.sh
+python - <<'PY'
+import serial, time
+s = serial.Serial('/dev/cu.usbmodem31101', 115200, timeout=0.5)
+s.setDTR(False); s.setRTS(True); time.sleep(0.15); s.setRTS(False)   # reset
+end = time.time() + 15
+while time.time() < end:
+    print(s.read(8192).decode('utf-8', 'replace'), end='')
+PY
+```
+
+A good boot starts at `rst:0x15 (USB_UART_CHIP_RESET)`, logs `App version`, then
+reaches whatever the app prints for "running". A panic, a boot loop or a missing
+network step appears only here, never in the flash output.
 
 ## Common mistakes
 
@@ -125,5 +153,5 @@ bootloader to the other app slot and boot the old firmware.
 | Using `tty.*` | open blocks on carrier detect |
 | `-b 921600` on native USB | ignored; only UART bridges care |
 | Flashing while a monitor runs | the port is exclusive |
-| Erasing on every build | wipes NVS and costs a re-provision |
+| Erasing on every build | wipes NVS runtime settings for no gain; a plain flash is enough |
 | Trusting `Hash of data verified` | it proves the write, not that the app boots |
