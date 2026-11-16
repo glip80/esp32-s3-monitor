@@ -19,6 +19,8 @@
 #include "lvgl.h"
 #include "sim.h"
 #include "ui_dashboard.h"
+#include "ui_visual.h"
+#include "ai_chat.h"
 
 #define STEP_MS 100
 #define MIN_DISTINCT_COLORS 16
@@ -75,23 +77,34 @@ static int frame_looks_drawn(void)
     return -1;
 }
 
-static int write_ppm(const char *path)
+static int write_ppm(const char *path, const sim_opts_t *opts)
 {
+    /* A crop lets check.sh assert on one region: comparing whole frames means
+       an animated ring makes every frame differ for reasons unrelated to what
+       the assertion is about. */
+    const uint32_t x0 = (opts->crop_w > 0) ? (uint32_t)opts->crop_x : 0;
+    const uint32_t y0 = (opts->crop_w > 0) ? (uint32_t)opts->crop_y : 0;
+    const uint32_t w = (opts->crop_w > 0) ? (uint32_t)opts->crop_w : s_w;
+    const uint32_t h = (opts->crop_w > 0) ? (uint32_t)opts->crop_h : s_h;
+
     FILE *f = fopen(path, "wb");
     if (f == NULL) {
         ESP_LOGE(TAG, "%s: %s", path, strerror(errno));
         return -1;
     }
 
-    bool ok = fprintf(f, "P6\n%u %u\n255\n", s_w, s_h) > 0;
+    bool ok = fprintf(f, "P6\n%u %u\n255\n", w, h) > 0;
     const uint16_t *px = (const uint16_t *)s_fb;
-    for (uint32_t i = 0; ok && i < s_w * s_h; i++) {
-        const uint8_t rgb[3] = {
-            (uint8_t)(((px[i] >> 11) & 0x1Fu) * 255u / 31u),
-            (uint8_t)(((px[i] >> 5) & 0x3Fu) * 255u / 63u),
-            (uint8_t)((px[i] & 0x1Fu) * 255u / 31u),
-        };
-        ok = fwrite(rgb, 1, sizeof(rgb), f) == sizeof(rgb);
+    for (uint32_t y = 0; ok && y < h; y++) {
+        for (uint32_t x = 0; ok && x < w; x++) {
+            const uint16_t p = px[(y0 + y) * s_w + (x0 + x)];
+            const uint8_t rgb[3] = {
+                (uint8_t)(((p >> 11) & 0x1Fu) * 255u / 31u),
+                (uint8_t)(((p >> 5) & 0x3Fu) * 255u / 63u),
+                (uint8_t)((p & 0x1Fu) * 255u / 31u),
+            };
+            ok = fwrite(rgb, 1, sizeof(rgb), f) == sizeof(rgb);
+        }
     }
 
     /* fclose flushes: a full disk fails here and nowhere else. */
@@ -140,20 +153,38 @@ int sim_run_headless(const sim_opts_t *opts)
         lv_indev_set_read_cb(indev, touch_read_cb);
     }
 
+
     if (ui_dashboard_create() != ESP_OK) {
         ESP_LOGE(TAG, "ui_dashboard_create failed");
         return 1;
     }
 
+    if (opts->tab >= 0) {
+        ui_dashboard_set_tab(opts->tab);
+    }
+    if (opts->face >= 0) {
+        ui_visual_set_emotion((ai_emotion_t)opts->face);
+    }
+
     for (int i = 0; i < opts->frames; i++) {
-        /* Each tap is one 100 ms step with the finger down and the next step up:
-           enough for LVGL to deliver a click, short enough to read as a tap. The
-           taps are spread evenly, so a tab can open before an action and a view
-           can open and close after it. */
+        /* N prompts 3.5 s apart: the fake answers in 2.2 s, so each turn ends
+           before the next one starts. Used to prove the transcript keeps
+           updating after the 8-message ring saturates. */
+        if (opts->chats > 0 && i >= 10 && (i - 10) % 35 == 0) {
+            const int turn = (i - 10) / 35;
+            if (turn < opts->chats) {
+                char prompt[32];
+                snprintf(prompt, sizeof(prompt), "prompt %d", turn + 1);
+                ai_chat_send(prompt);
+            }
+        }
+        /* Each tap is one 100 ms step with the finger down and the next step up.
+           Up to four points, spread over the back half of the run so each one
+           lands after the screen it opened has settled. */
         if (tap) {
             s_touch.pressed = false;
             for (int t = 0; t < opts->tap_count; t++) {
-                const int at = (t + 1) * opts->frames / (opts->tap_count + 1);
+                const int at = opts->frames * (35 + 15 * t) / 100;
                 if (i == at) {
                     s_touch.x = opts->tap_x[t];
                     s_touch.y = opts->tap_y[t];
@@ -175,7 +206,7 @@ int sim_run_headless(const sim_opts_t *opts)
         return 3;
     }
 
-    const int rc = write_ppm(opts->shot_path);
+    const int rc = write_ppm(opts->shot_path, opts);
     if (rc == 0) {
         printf("sim: wrote %s (%ux%u, %d steps)\n", opts->shot_path, s_w, s_h, opts->frames);
     }

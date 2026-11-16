@@ -72,6 +72,10 @@ your register probe will report nonsense that changes between boots.
 - LVGL only repaints invalidated areas: on a fresh framebuffer the untouched
   regions show uninitialised PSRAM as a coloured band. Clear the framebuffers
   **and** invalidate the screen once.
+- `E (...) lcd_panel.rgb: esp_lcd_rgb_panel_get_frame_buffer(483): invalid frame
+  buffer number` once per boot is **benign**: it is the deliberate 3→2→1 probe in
+  the framebuffer clear, printed after the panel is already up. The display works;
+  do not chase it as a fault.
 - Full redraw before a screenshot: `lv_obj_invalidate(lv_screen_active());
   lv_refr_now(NULL);`
 
@@ -119,6 +123,18 @@ AP is 5 GHz-only the S3 cannot see it: the disconnect reason is **201
 (NO_AP_FOUND)**, which looks identical to a typo — scan and print visible SSIDs
 to tell them apart.
 
+macOS hides the SSID from tools unless the terminal holds Location permission:
+`system_profiler SPAirPortDataType` prints `<redacted>:` and
+`networksetup -getairportnetwork en1` answers "not associated" on a Mac that is
+plainly connected. Do not infer the network name from the host — ask for it, and
+ask for the **2.4 GHz** name. A dual-band router normally presents the 5 GHz band
+under a different SSID, and the Mac will be joined to that one, which the board
+cannot see at all.
+
+A POSIX TZ with a numeric name needs angle brackets on this newlib:
+`<+02>-2<+03>,M3.4.4/26,M10.5.0` is correct for Israel; a bare `IST-2...` renders
+two hours the wrong way.
+
 ## Adding a weather card (Open-Meteo, no key)
 
 `https://api.open-meteo.com/v1/forecast?latitude=..&longitude=..&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&hourly=temperature_2m&forecast_hours=24&timezone=Asia%2FJerusalem`
@@ -140,8 +156,10 @@ Two things that bit here:
 - A synchronous full redraw (`lv_refr_now`) needs several KB of stack. Running it
   on the main task (~3.5 KB) panics and boot-loops the board — give it its own
   12 KB task.
-- Internal RAM settles around **27 KiB free** with Wi-Fi + HTTP + LVGL running.
-  PSRAM is plentiful (13 MB), internal is not: new network stacks must be budgeted.
+- Internal RAM settles around **27 KiB free** with Wi-Fi + HTTP + LVGL running,
+  and **21–23 KiB** once the Home Assistant poll, the weather poll and the AI chat
+  client are started too (measured 2026-11-16). PSRAM is plentiful (13 MB), internal
+  is not: each extra network task costs 2–4 KiB, so budget before adding one.
 - `esp_http_client_get_errno()` must be read *before* `esp_http_client_cleanup()`.
 
 ## Reference

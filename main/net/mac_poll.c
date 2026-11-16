@@ -18,6 +18,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "mac_stats.h"
 
@@ -299,7 +300,11 @@ esp_err_t mac_poll_start(void)
         return ESP_ERR_NO_MEM;
     }
 
-    if (xTaskCreate(poll_task, "mac_poll", STACK_SIZE, NULL, 3, NULL) != pdPASS) {
+    /* PSRAM stack: internal RAM is the scarce resource (Wi-Fi + LVGL + four
+       other pollers), and the poller only touches its stack while it builds a
+       request or parses JSON, so the slower memory costs nothing visible. */
+    if (xTaskCreateWithCaps(poll_task, "mac_poll", STACK_SIZE, NULL, 3, NULL,
+                            MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGE(TAG, "no %u B task stack (internal heap %u B free)",
                  (unsigned)STACK_SIZE,
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));

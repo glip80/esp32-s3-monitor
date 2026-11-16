@@ -11,14 +11,16 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
 static const char *TAG = "ha";
 
 /* The full /api/states body is a few tens of KB today and grows with every
-   integration. It lives in PSRAM together with the cJSON nodes (see the hooks
-   in ha_start): internal RAM is already down to ~27 KB with Wi-Fi and LVGL. */
+   integration. It lives in PSRAM together with the cJSON nodes (json_psram_init
+   in main.c installs the hooks): internal RAM is already down to ~27 KB with
+   Wi-Fi and LVGL. */
 #define HA_MAX_BODY      (192 * 1024)
 #define HA_RETRY_MS      10000
 #define HA_FIRST_DELAY_MS 6000
@@ -287,19 +289,6 @@ static int parse_states(const char *json, size_t len, ha_device_t *out, int max)
 }
 
 /* ------------------------------------------------------------------------- */
-/* JSON allocator                                                             */
-/* ------------------------------------------------------------------------- */
-static void *ha_json_alloc(size_t size)
-{
-    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
-}
-
-static void ha_json_free(void *ptr)
-{
-    heap_caps_free(ptr);
-}
-
-/* ------------------------------------------------------------------------- */
 /* HTTP                                                                       */
 /* ------------------------------------------------------------------------- */
 static esp_err_t on_http_event(esp_http_client_event_t *evt)
@@ -503,20 +492,21 @@ esp_err_t ha_start(void)
         return ESP_OK;
     }
 
-    s_lock = xSemaphoreCreateMutex();
-    if (s_lock == NULL) {
-        return ESP_ERR_NO_MEM;
+    /* Both are compile-time Kconfig strings: say so once and stay quiet, like
+       remote, macpoll and cam, instead of polling an empty host forever. */
+    if (CONFIG_MONITOR_HA_URL[0] == '\0') {
+        ESP_LOGW(TAG, "no MONITOR_HA_URL: the devices tab stays empty");
+        return ESP_ERR_INVALID_STATE;
     }
-
     if (CONFIG_MONITOR_HA_TOKEN[0] == '\0') {
         ESP_LOGW(TAG, "no token in MONITOR_HA_TOKEN: the devices tab stays empty");
         return ESP_ERR_INVALID_STATE;
     }
 
-    /* Every cJSON allocation from here on comes from PSRAM. The weather and
-       remote polls parse in the same process, so their small bodies simply
-       move to PSRAM too -- no behaviour change, no internal-RAM pressure. */
-    cJSON_Hooks hooks = {.malloc_fn = ha_json_alloc, .free_fn = ha_json_free};
+    s_lock = xSemaphoreCreateMutex();
+    if (s_lock == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
 
     snprintf(s_ctx.base, sizeof(s_ctx.base), "%s", CONFIG_MONITOR_HA_URL);
     size_t base_len = strlen(s_ctx.base);
@@ -532,9 +522,13 @@ esp_err_t ha_start(void)
         return ESP_ERR_NO_MEM;
     }
 
-    cJSON_InitHooks(&hooks);
-
-    if (xTaskCreate(ha_task, "ha_poll", 8192, &s_ctx, 3, &s_task) != pdPASS) {
+    /* The cJSON hooks come from json_psram_init() at boot and this component
+       must not install them again: a poll that is already running would be
+       switched to a different allocator mid-parse. */
+    /* Stack in PSRAM: the parse target and the 192 KB body already are, and
+       internal RAM has to serve Wi-Fi, LVGL and the other pollers. */
+    if (xTaskCreateWithCaps(ha_task, "ha_poll", 8192, &s_ctx, 3, &s_task,
+                            MALLOC_CAP_SPIRAM) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     s_started = true;

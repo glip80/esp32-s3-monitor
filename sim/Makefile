@@ -57,7 +57,8 @@ $(SIM_SDKCONFIG): $(wildcard $(SDKCONFIG_DEVICE))
 	} > $@.tmp && mv $@.tmp $@
 
 UI_SRC  := $(wildcard ../main/ui/ui_*.c)
-LIB_SRC := ../main/metrics_view.c ../main/net/weather_text.c
+LIB_SRC := ../main/metrics_view.c ../main/net/weather_text.c ../main/net/ai_sse.c \
+           ../main/bsp/audio_spectrum.c
 APP_SRC := $(wildcard *.c) $(UI_SRC) $(LIB_SRC)
 APP_OBJ := $(addprefix $(BUILD)/app/,$(notdir $(APP_SRC:.c=.o)))
 
@@ -71,13 +72,33 @@ LVGL_OBJ := $(patsubst $(LVGL_DIR)/src/%.c,$(BUILD)/lvgl/%.o,$(LVGL_SRC))
 
 vpath %.c $(sort $(dir $(APP_SRC)))
 
-.PHONY: all run shot check clean
+.PHONY: all run shot check clean FORCE ai-test audio-test
 
 # $(SIM_SDKCONFIG) above is the first rule in the file, so without this the
 # default goal would be a header instead of the binary.
 .DEFAULT_GOAL := all
 
 all: $(BUILD)/sim
+
+# ---------------------------------------------------------------------------
+# Pure-C host tests. These link nothing: no LVGL, no SDL, no ESP-IDF, so they
+# run in a fraction of a second and can gate a commit on their own.
+# ---------------------------------------------------------------------------
+ai-test: $(BUILD)/ai_sse_test
+	@./$(BUILD)/ai_sse_test testdata/ocean.sse testdata/puppy.sse
+
+$(BUILD)/ai_sse_test: tests/ai_sse_test.c ../main/net/ai_sse.c ../main/net/ai_sse.h
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g -Wall -Wextra -I../main/net -o $@ \
+	    tests/ai_sse_test.c ../main/net/ai_sse.c
+
+audio-test: $(BUILD)/audio_spectrum_test
+	@./$(BUILD)/audio_spectrum_test
+
+$(BUILD)/audio_spectrum_test: tests/audio_spectrum_test.c ../main/bsp/audio_spectrum.c ../main/bsp/audio_spectrum.h
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g -Wall -Wextra -I../main/bsp -o $@ \
+	    tests/audio_spectrum_test.c ../main/bsp/audio_spectrum.c -lm
 
 $(BUILD)/sim: $(APP_OBJ) $(BUILD)/liblvgl.a
 	$(CC) $(APP_OBJ) $(BUILD)/liblvgl.a $(SDL_LIBS) -lm -lpthread -o $@
