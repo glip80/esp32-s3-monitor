@@ -28,6 +28,23 @@ services:
       - "host.docker.internal:host-gateway"
     security_opt:
       - no-new-privileges:true
+    # /healthz is public, so no token is needed here. The chain is still
+    # verified against the mounted CA; only the 127.0.0.1 hostname is skipped,
+    # because the certificate names ap-mini.local.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import ssl, urllib.request;
+          context = ssl.create_default_context(cafile="/certs/ca.crt");
+          context.check_hostname = False;
+          urllib.request.urlopen("https://127.0.0.1:8097/healthz", context=context, timeout=3)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
 volumes:
   panel-data:

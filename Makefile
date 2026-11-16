@@ -10,7 +10,8 @@ PORT     ?=
 IDF      = source $(ACTIVATE) >/dev/null 2>&1 && idf.py -B build $(if $(PORT),-p $(PORT),)
 
 .PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports version sim sim-shot sim-check \
-        provision certs certs-dev macmon-install macmon-status macmon-uninstall macmon-ip
+        provision certs certs-dev macmon-install macmon-status macmon-uninstall macmon-ip \
+        backend-test backend-up backend-down backend-logs backend-state backend-provision
 
 help:
 	@echo "make build          configure and compile"
@@ -27,8 +28,14 @@ help:
 	@echo "make version        print the firmware version from CMakeLists.txt"
 	@echo "make size           component size report"
 	@echo "make certs          mint the local CA, hub leaf and board leaf (backend/certs)"
-	@echo "make certs HUB_IP=... change an address; needs --force once a set exists"
+	@echo "make certs ARGS=--force  re-mint; required to change an address"
 	@echo "make certs-dev      mint a 30-day set in backend/certs-dev, never trusted by the firmware"
+	@echo "make backend-test   run the hub pytest suite"
+	@echo "make backend-provision write backend/.env from the secrets file (mode 600)"
+	@echo "make backend-up     build and start the hub on https://ap-mini.local:8097"
+	@echo "make backend-state  show the hub container's health"
+	@echo "make backend-logs   follow the hub container's log"
+	@echo "make backend-down   stop the hub container (the /data volume stays)"
 	@echo "make sim            run the UI on the host, no flash, no board"
 	@echo "make sim-shot       render one deterministic frame to sim/build/sim-shot.ppm"
 	@echo "make sim-check      assert the simulator still renders and taps"
@@ -94,10 +101,33 @@ macmon-ip:
 # into a board build.
 # ---------------------------------------------------------------------------
 certs:
-	@tools/certs.sh
+	@tools/certs.sh $(ARGS)
 
 certs-dev:
 	@tools/certs.sh --dev
+
+# ---------------------------------------------------------------------------
+# Hub: the FastAPI backend the panel polls. `make certs` must have run once so
+# compose can mount hub.crt, hub.key and ca.crt; `make backend-provision`
+# writes backend/.env, which is git-ignored and mode 600.
+# ---------------------------------------------------------------------------
+backend-test:
+	@cd backend && uv run pytest -v
+
+backend-provision:
+	@python3 tools/provision.py --backend-only
+
+backend-up:
+	@cd backend && docker compose up -d --build
+
+backend-down:
+	@cd backend && docker compose down
+
+backend-logs:
+	@cd backend && docker compose logs -f --tail=100
+
+backend-state:
+	@cd backend && docker compose ps
 
 version:
 	@awk -F'"' '/^set\(PROJECT_VER/ {print $$2}' CMakeLists.txt
