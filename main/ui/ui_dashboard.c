@@ -725,7 +725,7 @@ static void build_screen(void)
     lv_obj_set_style_bg_opa(s_tabs, LV_OPA_TRANSP, 0);
     lv_obj_set_style_pad_all(s_tabs, 0, 0);
     lv_obj_set_scrollable(s_tabs, false);
-    lv_obj_remove_flag(s_tabs, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(s_tabs, false);
 
     build_header(s_chrome);
     build_tabs(s_tabs);
