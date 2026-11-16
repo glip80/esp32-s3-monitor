@@ -211,10 +211,16 @@ def test_section_caps_reject_oversize_publishes():
 def test_every_api_route_requires_the_token():
     # This FastAPI keeps included routers lazy on app.routes, so the resolved
     # table is the one openapi() builds (still not served: openapi_url is None).
-    api_paths = sorted(path for path in app.openapi()["paths"] if path.startswith("/api/v1"))
-    assert api_paths, "no /api/v1 routes are mounted"
-    for path in api_paths:
-        without = client.get(path)
-        assert without.status_code == 401, path
-        wrong = client.get(path, headers={"Authorization": "Bearer wrong"})
-        assert wrong.status_code == 401, path
+    operations = {
+        path: sorted(methods)
+        for path, methods in app.openapi()["paths"].items()
+        if path.startswith("/api/v1")
+    }
+    assert operations, "no /api/v1 routes are mounted"
+    for path, methods in operations.items():
+        for method in methods:
+            call = getattr(client, method)
+            without = call(path)
+            assert without.status_code == 401, f"{method.upper()} {path}"
+            wrong = call(path, headers={"Authorization": "Bearer wrong"})
+            assert wrong.status_code == 401, f"{method.upper()} {path}"

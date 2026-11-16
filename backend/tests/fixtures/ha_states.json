@@ -1,0 +1,32 @@
+[
+  {
+    "entity_id": "light.kitchen",
+    "state": "on",
+    "attributes": {"friendly_name": "Kitchen Light"}
+  },
+  {
+    "entity_id": "switch.boiler",
+    "state": "off",
+    "attributes": {"friendly_name": "Boiler"}
+  },
+  {
+    "entity_id": "cover.garage",
+    "state": "open",
+    "attributes": {"friendly_name": "Garage Door"}
+  },
+  {
+    "entity_id": "binary_sensor.door",
+    "state": "on",
+    "attributes": {"friendly_name": "Front Door"}
+  },
+  {
+    "entity_id": "lock.front",
+    "state": "locked",
+    "attributes": {"friendly_name": "Front Lock"}
+  },
+  {
+    "entity_id": "switch.boiler_child_lock",
+    "state": "on",
+    "attributes": {"friendly_name": "Boiler Child Lock"}
+  }
+]
