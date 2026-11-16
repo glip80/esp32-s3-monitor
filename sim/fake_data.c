@@ -498,7 +498,10 @@ void fake_data_tick(uint32_t now_ms)
     const float t = (float)(now_ms - s_epoch_ms) / 1000.0f;
 
     monitor_metrics_lock();
-    s_snapshot.now[METRIC_SOC_TEMP] = 44.5f + 2.5f * sinf(t / 23.0f) + (s_hot ? 14.0f : 0.0f);
+    /* The hot offset clears the 65 C bar the panel warns at (44.5 + 24 gives
+       66..71 C), so scenario 1 can actually show the warning; at 14 it peaked at
+       61 C and no UI, old or new, ever turned amber. */
+    s_snapshot.now[METRIC_SOC_TEMP] = 44.5f + 2.5f * sinf(t / 23.0f) + (s_hot ? 24.0f : 0.0f);
     s_snapshot.now[METRIC_HEAP] = (s_hot ? 19.0f : 27.0f) + 1.2f * sinf(t / 7.0f);
     s_snapshot.now[METRIC_PSRAM] = 13400.0f + 260.0f * sinf(t / 31.0f);
     s_snapshot.now[METRIC_RSSI] = s_wifi ? -54.0f + 6.0f * sinf(t / 11.0f) : -127.0f;

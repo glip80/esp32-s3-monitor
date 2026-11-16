@@ -72,6 +72,10 @@ esp_err_t ai_chat_send(const char *text)
     push(true, text);
     s_busy = true;
     s_start_ms = sim_now_ms();
+    /* The card draws the elapsed clock from ai_view_t.started_ms against
+       esp_timer_get_time(), which the host maps to sim_now_ms(); stamping it
+       here is what lets the simulator catch a mismatched time base. */
+    s_view.started_ms = s_start_ms;
     s_view.state = AI_STATE_WAITING;
     s_view.streaming[0] = '\0';
     s_view.revision++;
