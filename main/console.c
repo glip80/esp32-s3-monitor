@@ -22,7 +22,6 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
-#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "monitor_wifi.h"
@@ -39,11 +38,12 @@
 
 static const char *TAG = "console";
 
-/* 160 bytes is a typed command with a 32-character SSID and a 64-character
-   passphrase plus the command word; the splitter writes at most 8 tokens. */
+/* 160 bytes is a typed command with a 32-character SSID and a 63-character
+   passphrase plus the command word; the splitter writes at most 8 tokens. A
+   longer line is refused as a whole rather than silently truncated. */
 #define CONSOLE_LINE_MAX 160
 #define CONSOLE_ARG_MAX 8
-#define CONSOLE_PRINTF_MAX 192
+#define CONSOLE_PRINTF_MAX 224
 
 /* A blocking reader, so the priority only decides how quickly a queued byte is
    handled: 3 keeps it below the UI and the Wi-Fi task, and 4096 bytes covers
@@ -53,8 +53,9 @@ static const char *TAG = "console";
 #define CONSOLE_TASK_PRIO 3
 #define CONSOLE_TASK_CORE 0
 
-/* UART0's ring buffer. The driver owns it from here, so IDF's log output and
-   the REPL share the port without stealing each other's bytes. */
+/* The UART driver's receive ring. The driver owns only RX here: TX stays with
+   IDF's log path, which writes straight to the FIFO, so the install passes 0
+   for the TX ring and neither path steals the other's bytes. */
 #define REPL_RX_BUF 512
 
 /* ------------------------------------------------------------------------- */
@@ -69,8 +70,9 @@ static esp_err_t repl_install(void)
     return usb_serial_jtag_driver_install(&cfg);
 #else
     /* UART0 is already at 115200 8N1 from the second-stage bootloader; the
-       install only adds the buffer the task reads from. No TX ring: a command
-       answer is one short line, and a ring would only add latency. */
+       install only adds the RX buffer the task reads from. No TX ring: a
+       command answer is one short line, and IDF's log path already writes to
+       the FIFO directly. */
     return uart_driver_install(UART_NUM_0, REPL_RX_BUF, 0, 0, NULL, 0);
 #endif
 }
@@ -129,10 +131,14 @@ static const char *wifi_state_name(monitor_wifi_state_t state)
 
 static void print_heap(void)
 {
-    console_printf("heap: internal %u KiB free, largest block %u KiB, psram %u KiB free\r\n",
+    /* The high-water mark is this task's own: the console is the only task a
+       typed command runs on, so this is the number to compare with the 4096 B
+       it was created with (docs/baseline/platform-1.6.0.txt). */
+    console_printf("heap: internal %u KiB free, largest block %u KiB, psram %u KiB free | console stack high-water %u B\r\n",
                    (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                    (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
-                   (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+                   (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                   (unsigned)uxTaskGetStackHighWaterMark(NULL));
 }
 
 static void print_status(void)
@@ -158,18 +164,17 @@ static void print_status(void)
 static void cmd_wifi(int argc, char *argv[])
 {
     if (argc >= 2 && strcmp(argv[1], "clear") == 0) {
+        /* Empty the stored record first: it is the tombstone that keeps the
+           board offline across a reboot even when sdkconfig carries a seed. */
         const esp_err_t cleared = wifi_creds_clear();
         if (cleared != ESP_OK) {
             console_printf("error: could not clear credentials: %s\r\n",
                            esp_err_to_name(cleared));
             return;
         }
-        const esp_err_t err = esp_wifi_disconnect();
-        if (err != ESP_OK && err != ESP_ERR_WIFI_NOT_INIT && err != ESP_ERR_WIFI_NOT_STARTED) {
-            console_printf("warn: disconnect: %s\r\n", esp_err_to_name(err));
-        }
-        /* Deliberate leave: the event handler ignores ASSOC_LEAVE, and this is
-           what tells `status` the board is offline rather than joining. */
+        /* monitor_wifi_off() owns the disconnect: it records the intent, empties
+           the driver's config and stops SNTP, so the event that follows cannot
+           arm a retry and rejoin. */
         monitor_wifi_off();
         console_printf("ok: credentials cleared\r\n");
         return;
@@ -183,17 +188,26 @@ static void cmd_wifi(int argc, char *argv[])
     const char *ssid = argv[1];
     /* No password means an open network, not "reuse the old password". */
     const char *pass = argc >= 3 ? argv[2] : "";
-    const esp_err_t stored = wifi_creds_set(ssid, pass);
-    if (stored != ESP_OK) {
-        console_printf("error: %s (ssid 1-32 chars, pass 0-64)\r\n", esp_err_to_name(stored));
+
+    /* Whether this boot already started the Wi-Fi stack decides whether the
+       feeds that follow it are running: on an offline boot they are not. */
+    const bool had_stack = monitor_wifi_started();
+    const esp_err_t joined = monitor_wifi_reconnect(ssid, pass);
+    if (joined == ESP_ERR_INVALID_ARG) {
+        console_printf("error: ssid must be 1-32 characters, pass 0-63\r\n");
         return;
     }
-    const esp_err_t joined = monitor_wifi_reconnect(ssid, pass);
     if (joined != ESP_OK) {
-        console_printf("error: saved, but joining failed: %s\r\n", esp_err_to_name(joined));
+        /* reconnect stores first and joins second, so a failure can be either
+           step; the wifi log names the one that returned the error. */
+        console_printf("error: %s; the wifi log names the failed step\r\n",
+                       esp_err_to_name(joined));
         return;
     }
     console_printf("ok: connecting to %s\r\n", ssid);
+    if (!had_stack) {
+        console_printf("note: this boot had no network; reboot to start the HTTP, weather, Home Assistant, Mac and camera feeds\r\n");
+    }
 }
 
 static void cmd_reboot(void)
@@ -222,12 +236,12 @@ static void cmd_factory_reset(int argc, char *argv[])
 
 static void print_help(void)
 {
-    console_printf("wifi <ssid> [pass]  join, store in NVS (no pass = open network)\r\n");
-    console_printf("wifi clear          forget the credentials, stay offline\r\n");
+    console_printf("wifi <ssid> [pass]  join and store in NVS (ssid 1-32, pass 0-63; no pass = open)\r\n");
+    console_printf("wifi clear          store an empty credential; stays offline across reboots\r\n");
     console_printf("status              firmware, wifi, heap and slot in one line\r\n");
-    console_printf("heap                internal free, largest block, psram free\r\n");
+    console_printf("heap                internal free, largest block, psram free, console stack\r\n");
     console_printf("reboot              restart the board\r\n");
-    console_printf("factory-reset yes   erase NVS (Wi-Fi and settings) and restart\r\n");
+    console_printf("factory-reset yes   erase NVS and restart (the sdkconfig Wi-Fi seed applies again)\r\n");
     console_printf("help                this list\r\n");
 }
 
@@ -266,6 +280,7 @@ static void console_task(void *arg)
     char line[CONSOLE_LINE_MAX];
     size_t len = 0;
     bool last_was_cr = false;
+    bool overflow = false;
 
     repl_write("\r\nconsole: type help\r\n> ");
 
@@ -286,21 +301,31 @@ static void console_task(void *arg)
         if (byte == '\r' || byte == '\n') {
             repl_write("\r\n");
             line[len] = '\0';
-            if (len > 0) {
+            if (overflow) {
+                /* Refused as a whole: a truncated SSID would silently name a
+                   different network, so the line is not executed at all. */
+                console_printf("error: line too long (max %u characters); command ignored\r\n",
+                               (unsigned)(CONSOLE_LINE_MAX - 1));
+            } else if (len > 0) {
                 handle_line(line);
             }
             len = 0;
+            overflow = false;
             repl_write("> ");
         } else if (byte == 0x08 || byte == 0x7f) {
             if (len > 0) {
                 len--;
                 repl_write("\b \b");
             }
+            overflow = false;
         } else if (byte >= 0x20 && byte < 0x7f) {
             if (len + 1 < sizeof(line)) {
                 line[len++] = (char)byte;
                 char echo[2] = {(char)byte, '\0'};
                 repl_write(echo);
+            } else if (!overflow) {
+                repl_write("\a"); /* BEL: the line is at its limit */
+                overflow = true;
             }
         }
         /* Other control bytes are dropped: the console has no escape parser

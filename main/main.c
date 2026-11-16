@@ -140,6 +140,13 @@ void app_main(void)
         ESP_LOGW(TAG, "credential store unavailable (%s); using the sdkconfig seed",
                  esp_err_to_name(creds_err));
     }
+    /* Wi-Fi's locks must exist before the console starts: monitor_wifi_start()
+       runs on this task and monitor_wifi_reconnect() on the console task, and
+       the two serialise on them. */
+    const esp_err_t wifi_err = monitor_wifi_init();
+    if (wifi_err != ESP_OK) {
+        ESP_LOGE(TAG, "wifi locks unavailable: %s", esp_err_to_name(wifi_err));
+    }
 #if CONFIG_MONITOR_REPL_ENABLE
     log_heap("before console");
     console_start();

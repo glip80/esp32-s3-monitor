@@ -15,8 +15,6 @@ static const char *TAG = "wifi_nvs";
    instead of not coming up at all. */
 static bool s_ready;
 
-/* Param arrays decay to pointers, so sizeof() is the pointer size here: the
-   buffer sizes are the named constants. */
 esp_err_t wifi_creds_init(void)
 {
     nvs_handle_t handle;
@@ -35,38 +33,34 @@ bool wifi_creds_get(char ssid[WIFI_CREDS_SSID_BUF], char pass[WIFI_CREDS_PASS_BU
     if (ssid == NULL || pass == NULL) {
         return false;
     }
-    memset(ssid, 0, WIFI_CREDS_SSID_BUF);
-    memset(pass, 0, WIFI_CREDS_PASS_BUF);
 
+    /* Local copies, not the caller's buffers: a failed read must not leave a
+       half-written credential, and the passphrase is wiped before returning. */
+    char stored_ssid[WIFI_CREDS_SSID_BUF] = {0};
+    char stored_pass[WIFI_CREDS_PASS_BUF] = {0};
     bool have_ssid = false;
     bool have_pass = false;
 
-    nvs_handle_t handle;
-    if (s_ready && nvs_open(WIFI_CREDS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
-        size_t len = WIFI_CREDS_SSID_BUF;
-        if (nvs_get_str(handle, WIFI_CREDS_KEY_SSID, ssid, &len) == ESP_OK && ssid[0] != '\0') {
-            have_ssid = true;
-        } else {
-            ssid[0] = '\0';
+    if (s_ready) {
+        nvs_handle_t handle;
+        if (nvs_open(WIFI_CREDS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+            size_t len = sizeof(stored_ssid);
+            have_ssid = (nvs_get_str(handle, WIFI_CREDS_KEY_SSID, stored_ssid, &len) == ESP_OK);
+            if (have_ssid) {
+                /* Only a record that exists is readable as a pair; a stored
+                   SSID is authoritative, so a stray pass alone is ignored. */
+                len = sizeof(stored_pass);
+                have_pass = (nvs_get_str(handle, WIFI_CREDS_KEY_PASS, stored_pass, &len) == ESP_OK);
+            }
+            nvs_close(handle);
         }
-        len = WIFI_CREDS_PASS_BUF;
-        if (nvs_get_str(handle, WIFI_CREDS_KEY_PASS, pass, &len) == ESP_OK) {
-            have_pass = true; /* "" is a real value: the network is open. */
-        } else {
-            pass[0] = '\0';
-        }
-        nvs_close(handle);
     }
 
-    /* First boot after flashing, or straight after `wifi clear`: the build-time
-       values are the seed, not the runtime credential. */
-    if (!have_ssid) {
-        snprintf(ssid, WIFI_CREDS_SSID_BUF, "%s", CONFIG_MONITOR_WIFI_SSID);
-    }
-    if (!have_pass) {
-        snprintf(pass, WIFI_CREDS_PASS_BUF, "%s", CONFIG_MONITOR_WIFI_PASSWORD);
-    }
-    return ssid[0] != '\0';
+    const bool ok = wifi_creds_resolve(have_ssid, stored_ssid, have_pass, stored_pass,
+                                       CONFIG_MONITOR_WIFI_SSID, CONFIG_MONITOR_WIFI_PASSWORD,
+                                       ssid, pass);
+    memset(stored_pass, 0, sizeof(stored_pass));
+    return ok;
 }
 
 esp_err_t wifi_creds_set(const char *ssid, const char *pass)
@@ -107,29 +101,25 @@ esp_err_t wifi_creds_set(const char *ssid, const char *pass)
 
 esp_err_t wifi_creds_clear(void)
 {
+    /* Two empty strings, not nvs_erase_key(): absence means "never
+       provisioned" and would bring the sdkconfig seed back on the next boot,
+       which is exactly what `wifi clear` promises not to do. */
     nvs_handle_t handle;
     esp_err_t err = nvs_open(WIFI_CREDS_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "open \"%s\": %s", WIFI_CREDS_NAMESPACE, esp_err_to_name(err));
         return err;
     }
-    esp_err_t ssid_err = nvs_erase_key(handle, WIFI_CREDS_KEY_SSID);
-    if (ssid_err == ESP_ERR_NVS_NOT_FOUND) {
-        ssid_err = ESP_OK;
+    err = nvs_set_str(handle, WIFI_CREDS_KEY_SSID, "");
+    if (err == ESP_OK) {
+        err = nvs_set_str(handle, WIFI_CREDS_KEY_PASS, "");
     }
-    esp_err_t pass_err = nvs_erase_key(handle, WIFI_CREDS_KEY_PASS);
-    if (pass_err == ESP_ERR_NVS_NOT_FOUND) {
-        pass_err = ESP_OK;
-    }
-    if (ssid_err == ESP_OK) {
-        ssid_err = pass_err;
-    }
-    if (ssid_err == ESP_OK) {
-        ssid_err = nvs_commit(handle);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
     }
     nvs_close(handle);
-    if (ssid_err != ESP_OK) {
-        ESP_LOGE(TAG, "clear: %s", esp_err_to_name(ssid_err));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "clear: %s", esp_err_to_name(err));
     }
-    return ssid_err;
+    return err;
 }

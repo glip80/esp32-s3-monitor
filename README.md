@@ -454,9 +454,14 @@ onto `MONITOR_AI_URL`, `ESP32_TZ` onto `MONITOR_TZ`, and reads the oMLX key from
 `~/.omlx/lan_api_key.txt` into `MONITOR_AI_KEY`. `sdkconfig.defaults` is never touched — it is committed.
 
 Wi-Fi now lives in NVS: flash once, then `wifi <ssid> [pass]` on the console.
-`make provision` still seeds the first boot from `sdkconfig`; once a credential
-has been stored, NVS wins and the `sdkconfig` value is only the fallback for a
-board whose NVS holds none.
+`make provision` still seeds the first boot from `sdkconfig`; once a record has
+been stored, NVS wins and the `sdkconfig` value is only the fallback for a board
+whose NVS has never held an SSID.
+
+`wifi clear` stores an empty credential rather than deleting it, so a cleared
+board stays offline across reboots even when `sdkconfig` still carries a seed.
+`factory-reset yes` erases NVS, and the image's seed applies again on the next
+boot.
 
 The console is on UART0 by default (`CONFIG_MONITOR_REPL_CHANNEL`), so attach
 `idf.py monitor` only when the channel is USB-JTAG. On UART0 use miniterm, which
@@ -468,13 +473,17 @@ python3 -m serial.tools.miniterm /dev/cu.wchusbserial* 115200 --raw
 
 | Console command | Effect |
 |---|---|
-| `wifi <ssid> [pass]` | join and store the credential in NVS; no password is an open network |
-| `wifi clear` | forget the credential and run offline until the next `wifi` |
+| `wifi <ssid> [pass]` | join and store in NVS; ssid 1–32 chars, pass 0–63 (none = open network). On a board that booted offline, reboot afterwards so the HTTP, weather, Home Assistant, Mac and camera feeds start |
+| `wifi clear` | store an empty credential: offline across reboots, and it takes precedence over the `sdkconfig` seed until `factory-reset` |
 | `status` | firmware, wifi state / ssid / ip / rssi / time, heap, running slot |
-| `heap` | internal free, largest internal block, PSRAM free |
+| `heap` | internal free, largest internal block, PSRAM free, console stack high-water mark |
 | `reboot` | restart the board |
-| `factory-reset yes` | erase NVS (Wi-Fi and every other setting) and restart |
+| `factory-reset yes` | erase NVS (Wi-Fi and every other setting) and restart; the image's `sdkconfig` Wi-Fi seed applies again |
 | `help` | the command list |
+
+The console echoes what you type, passphrase included — it goes to the terminal
+and is never logged. Where that matters, provision with `make provision`, or
+from a terminal that does not keep a transcript.
 
 - `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — the first-boot seed; empty
   means the board boots offline until `wifi <ssid> [pass]` runs.

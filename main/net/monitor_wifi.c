@@ -22,20 +22,49 @@ static const char *TAG = "wifi";
 #define WIFI_RETRY_DELAY_MS 5000
 
 static esp_timer_handle_t s_retry_timer;
-static SemaphoreHandle_t s_lock;
+static SemaphoreHandle_t s_lock;       /* s_status */
+static SemaphoreHandle_t s_join_lock;  /* stack_up + config + connect + off */
 static monitor_wifi_status_t s_status;
 static bool s_stack_up;
 static bool s_started;
 static unsigned s_retries;
 static bool s_scanned;
 static bool s_sntp_up;
+/* Set by monitor_wifi_off() before it disconnects. The DISCONNECTED and
+   GOT_IP events can be delivered after the call returns; this flag is what
+   keeps them from re-arming a retry and re-joining a cleared network. */
+static volatile bool s_off_requested;
 
 /* ------------------------------------------------------------------------- */
-/* State, guarded by s_lock                                                   */
+/* Locks and state                                                            */
 /* ------------------------------------------------------------------------- */
-/* s_lock is created with the stack, so it is NULL during the first lines of
-   boot; the only writer then is monitor_wifi_start(), on the same task that
-   reads it, and the event task cannot run before esp_wifi_init(). */
+esp_err_t monitor_wifi_init(void)
+{
+    if (s_lock == NULL) {
+        s_lock = xSemaphoreCreateMutex();
+    }
+    if (s_join_lock == NULL) {
+        s_join_lock = xSemaphoreCreateMutex();
+    }
+    return (s_lock != NULL && s_join_lock != NULL) ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+static void join_lock(void)
+{
+    if (s_join_lock != NULL) {
+        xSemaphoreTake(s_join_lock, portMAX_DELAY);
+    }
+}
+
+static void join_unlock(void)
+{
+    if (s_join_lock != NULL) {
+        xSemaphoreGive(s_join_lock);
+    }
+}
+
+/* s_lock is created in monitor_wifi_init(), which app_main calls before the
+   console exists; the NULL checks only cover a caller that skipped init. */
 static void status_lock(void)
 {
     if (s_lock != NULL) {
@@ -58,6 +87,17 @@ static void status_set_state(monitor_wifi_state_t state)
         s_status.ip[0] = '\0';
         s_status.rssi = 0;
     }
+    status_unlock();
+}
+
+static void status_set_offline(void)
+{
+    status_lock();
+    s_status.state = MONITOR_WIFI_OFF;
+    s_status.ssid[0] = '\0';
+    s_status.ip[0] = '\0';
+    s_status.rssi = 0;
+    s_status.time_synced = false;
     status_unlock();
 }
 
@@ -101,6 +141,9 @@ static void reset_retry(void)
 static void retry_cb(void *arg)
 {
     (void)arg;
+    if (s_off_requested) {
+        return;
+    }
     /* The link may have come up between the arm and the fire (a join that was
        already in flight, or our own reconnect): reconnecting then would drop
        the association instead of retrying anything. */
@@ -163,15 +206,23 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
     (void)arg;
 
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        if (s_off_requested) {
+            return;
+        }
         status_set_state(MONITOR_WIFI_CONNECTING);
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *ev = (const wifi_event_sta_disconnected_t *)data;
+        if (s_off_requested) {
+            /* `wifi clear` asked for this drop. monitor_wifi_off() owns the
+               state, the driver config is already empty, and nothing may
+               retry: that is the promise that the board stays offline. */
+            return;
+        }
         if (ev->reason == WIFI_REASON_ASSOC_LEAVE) {
-            /* Our own monitor_wifi_reconnect() or `wifi clear` left the AP on
-               purpose. The caller already set the state it wants (CONNECTING
-               or OFF) and there is nothing to retry, so stay out of the way:
-               treating this as a failure would re-join a cleared network. */
+            /* Our own monitor_wifi_reconnect() left the AP on purpose. The
+               caller already set CONNECTING and the new join is on its way, so
+               this is not a failure and needs no retry. */
             return;
         }
         /* 201 = SSID not seen (5 GHz-only AP or out of range), 15 = wrong password,
@@ -192,6 +243,11 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
             esp_timer_start_once(s_retry_timer, WIFI_RETRY_DELAY_MS * 1000ULL);
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        if (s_off_requested) {
+            /* A join that completed as `wifi clear` ran: drop it again. */
+            esp_wifi_disconnect();
+            return;
+        }
         const ip_event_got_ip_t *event = (const ip_event_got_ip_t *)data;
         char ip[16] = {0};
         esp_ip4addr_ntoa(&event->ip_info.ip, ip, sizeof(ip));
@@ -212,6 +268,9 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
 
 static void on_time_synced(struct timeval *tv)
 {
+    if (s_off_requested) {
+        return;
+    }
     status_set_time_synced();
     struct tm local;
     localtime_r(&tv->tv_sec, &local);
@@ -241,7 +300,8 @@ static void start_sntp(void)
 /* Join                                                                       */
 /* ------------------------------------------------------------------------- */
 /* netif, event loop, driver and handlers, once. A board that booted without a
-   credential reaches this the first time `wifi <ssid> [pass]` runs. */
+   credential reaches this the first time `wifi <ssid> [pass]` runs. The caller
+   holds s_join_lock. */
 static esp_err_t stack_up(void)
 {
     if (s_stack_up) {
@@ -253,20 +313,16 @@ static esp_err_t stack_up(void)
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
         return err;
     }
-    esp_netif_create_default_wifi_sta();
+    if (esp_netif_create_default_wifi_sta() == NULL) {
+        ESP_LOGE(TAG, "station netif creation failed");
+        return ESP_ERR_NO_MEM;
+    }
 
     wifi_init_config_t init_cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(esp_wifi_init(&init_cfg), TAG, "wifi init");
 
     ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_wifi_event, NULL), TAG, "wifi handler");
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_wifi_event, NULL), TAG, "ip handler");
-
-    if (s_lock == NULL) {
-        s_lock = xSemaphoreCreateMutex();
-        if (s_lock == NULL) {
-            return ESP_ERR_NO_MEM;
-        }
-    }
 
     /* The credential of record is our own NVS record: keep the driver from
        keeping a second copy in its internal namespace, which would go stale
@@ -281,41 +337,77 @@ static esp_err_t stack_up(void)
 static esp_err_t apply_config(const char *ssid, const char *pass)
 {
     wifi_config_t wifi_cfg = {0};
-    snprintf((char *)wifi_cfg.sta.ssid, sizeof(wifi_cfg.sta.ssid), "%s", ssid);
-    snprintf((char *)wifi_cfg.sta.password, sizeof(wifi_cfg.sta.password), "%s",
-             pass != NULL ? pass : "");
+
+    /* Explicit lengths and a zeroed struct: snprintf() would silently turn a
+       32-character SSID into 31 characters in the driver's fixed 32-byte
+       field, so an accepted credential would join as a different network. */
+    const size_t ssid_len = strnlen(ssid, sizeof(wifi_cfg.sta.ssid));
+    memcpy(wifi_cfg.sta.ssid, ssid, ssid_len);
+    const size_t pass_len = strnlen(pass != NULL ? pass : "", WIFI_CREDS_PASS_MAX);
+    memcpy(wifi_cfg.sta.password, pass != NULL ? pass : "", pass_len);
+
     wifi_cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
     wifi_cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
-    return esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg);
+
+    const esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg);
+    /* Do not leave the passphrase on this task's stack. */
+    memset(&wifi_cfg, 0, sizeof(wifi_cfg));
+    return err;
 }
 
 esp_err_t monitor_wifi_start(void)
 {
+    monitor_wifi_init();
+
     char ssid[WIFI_CREDS_SSID_BUF];
     char pass[WIFI_CREDS_PASS_BUF];
     if (!wifi_creds_get(ssid, pass)) {
         ESP_LOGW(TAG, "no credentials in NVS, none in sdkconfig; running offline");
-        status_set_state(MONITOR_WIFI_OFF);
+        status_set_offline();
         return ESP_ERR_INVALID_STATE;
     }
 
-    ESP_RETURN_ON_ERROR(stack_up(), TAG, "stack");
-    ESP_RETURN_ON_ERROR(apply_config(ssid, pass), TAG, "config");
+    join_lock();
+
+    /* The console starts before this call and can have brought the link up
+       already. Resetting CONNECTING then would overwrite a live CONNECTED with
+       a state that never advances, because esp_wifi_start() below has nothing
+       left to do. */
+    if (monitor_wifi_connected()) {
+        start_sntp();
+        join_unlock();
+        ESP_LOGI(TAG, "already connected; nothing to do");
+        return ESP_OK;
+    }
+
+    s_off_requested = false;
+    esp_err_t err = stack_up();
+    if (err == ESP_OK) {
+        err = apply_config(ssid, pass);
+    }
+    if (err != ESP_OK) {
+        status_set_state(MONITOR_WIFI_FAILED);
+        join_unlock();
+        return err;
+    }
 
     reset_retry();
     status_set_ssid(ssid);
     status_set_state(MONITOR_WIFI_CONNECTING);
 
-    /* ESP_ERR_INVALID_STATE here means the driver was already started, which
-       only happens if start() is called twice: nothing to do. */
-    esp_err_t err = esp_wifi_start();
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+    err = esp_wifi_start();
+    if (err == ESP_OK || err == ESP_ERR_INVALID_STATE) {
+        /* INVALID_STATE: the console already started the driver. */
+        s_started = true;
+        err = ESP_OK;
+    } else {
         status_set_state(MONITOR_WIFI_FAILED);
+        join_unlock();
         return err;
     }
-    s_started = true;
 
     start_sntp();
+    join_unlock();
     ESP_LOGI(TAG, "joining \"%s\"", ssid);
     return ESP_OK;
 }
@@ -326,23 +418,32 @@ esp_err_t monitor_wifi_reconnect(const char *ssid, const char *pass)
         return ESP_ERR_INVALID_ARG;
     }
 
+    monitor_wifi_init();
+    join_lock();
+
     /* Persist first: a credential that survives a power cycle is the point of
-       the command, and a failed write must not disturb the running link. */
+       the command, and a failed write must not disturb the running link. This
+       function owns the write, so a caller cannot leave NVS and the link out
+       of step. */
     esp_err_t err = wifi_creds_set(ssid, pass);
     if (err != ESP_OK) {
+        join_unlock();
         return err;
     }
 
-    err = stack_up();
-    if (err != ESP_OK) {
-        return err;
-    }
-
+    s_off_requested = false;
     reset_retry();
     status_set_ssid(ssid);
     status_set_state(MONITOR_WIFI_CONNECTING);
 
     const bool was_started = s_started;
+    err = stack_up();
+    if (err != ESP_OK) {
+        status_set_state(MONITOR_WIFI_FAILED);
+        join_unlock();
+        return err;
+    }
+
     if (was_started) {
         /* Leave before reconfiguring: set_config while associated keeps the old
            AP up until the link drops by itself, which reads as a stall. The
@@ -356,6 +457,7 @@ esp_err_t monitor_wifi_reconnect(const char *ssid, const char *pass)
     err = apply_config(ssid, pass);
     if (err != ESP_OK) {
         status_set_state(MONITOR_WIFI_FAILED);
+        join_unlock();
         return err;
     }
 
@@ -366,27 +468,57 @@ esp_err_t monitor_wifi_reconnect(const char *ssid, const char *pass)
     if (!was_started) {
         /* STA_START fires the first connect (see on_wifi_event). */
         err = esp_wifi_start();
-        if (err != ESP_OK) {
-            status_set_state(MONITOR_WIFI_FAILED);
-            return err;
+        if (err == ESP_OK || err == ESP_ERR_INVALID_STATE) {
+            s_started = true;
+            err = ESP_OK;
         }
-        s_started = true;
     } else {
         err = esp_wifi_connect();
-        if (err != ESP_OK) {
-            status_set_state(MONITOR_WIFI_FAILED);
-            return err;
-        }
+    }
+    if (err != ESP_OK) {
+        status_set_state(MONITOR_WIFI_FAILED);
+        join_unlock();
+        return err;
     }
 
+    join_unlock();
     ESP_LOGI(TAG, "reconfigured for \"%s\"", ssid);
     return ESP_OK;
 }
 
 void monitor_wifi_off(void)
 {
+    monitor_wifi_init();
+    join_lock();
+
+    /* Order matters: the flag goes up before the disconnect it explains, so the
+       event that arrives afterwards cannot arm a retry or rejoin. */
+    s_off_requested = true;
     reset_retry();
-    status_set_state(MONITOR_WIFI_OFF);
+
+    /* Empty the driver's RAM copy first: even a stray connect then has no
+       credential to use. Not-initialised is a valid state here (offline boot). */
+    wifi_config_t empty = {0};
+    const esp_err_t cfg_err = esp_wifi_set_config(WIFI_IF_STA, &empty);
+    if (cfg_err != ESP_OK && cfg_err != ESP_ERR_WIFI_NOT_INIT && cfg_err != ESP_ERR_WIFI_NOT_STARTED) {
+        ESP_LOGW(TAG, "clear config: %s", esp_err_to_name(cfg_err));
+    }
+
+    const esp_err_t disc_err = esp_wifi_disconnect();
+    if (disc_err != ESP_OK && disc_err != ESP_ERR_WIFI_NOT_INIT &&
+        disc_err != ESP_ERR_WIFI_NOT_STARTED && disc_err != ESP_ERR_WIFI_NOT_CONNECT) {
+        ESP_LOGW(TAG, "disconnect: %s", esp_err_to_name(disc_err));
+    }
+
+    /* Reset SNTP with the link: a later join re-initialises it, and `status`
+       must not keep reporting a synced clock for a network that is gone. */
+    if (s_sntp_up) {
+        esp_sntp_stop();
+        s_sntp_up = false;
+    }
+
+    status_set_offline();
+    join_unlock();
     ESP_LOGW(TAG, "link dropped by request; running offline");
 }
 
@@ -415,4 +547,12 @@ bool monitor_wifi_connected(void)
     const bool connected = (s_status.state == MONITOR_WIFI_CONNECTED);
     status_unlock();
     return connected;
+}
+
+bool monitor_wifi_started(void)
+{
+    status_lock();
+    const bool started = s_started;
+    status_unlock();
+    return started;
 }
