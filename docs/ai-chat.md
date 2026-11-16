@@ -53,7 +53,7 @@ screen).
 
 | Setting | Default |
 |---|---|
-| `MONITOR_AI_URL` | `http://192.168.68.104:8088` — oMLX listens on **8088**, not its documented 8000 |
+| `MONITOR_AI_URL` | empty — `make provision` sets it from `ESP32_AI_URL`; oMLX listens on **8088**, not its documented 8000 |
 | `MONITOR_AI_KEY` | empty — the LAN key from `~/.omlx/lan_api_key.txt`; oMLX rejects requests beyond loopback without it |
 | `MONITOR_AI_MODEL` | `Qwen3.6-35B-A3B-OptiQ-4bit` — any id from `GET /v1/models` |
 | `MONITOR_AI_PERSONA` | `Pixl, the face on a 7-inch home instrument panel` |
