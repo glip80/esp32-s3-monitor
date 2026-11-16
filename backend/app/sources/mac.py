@@ -15,7 +15,6 @@ last sample for the panel and drops only its freshness.
 
 import asyncio
 import logging
-import math
 from collections.abc import Awaitable, Callable, Mapping
 
 import httpx
@@ -26,11 +25,16 @@ from ..clock import Clock
 from ..models import MacDisk, MacMem, MacNet, MacProc, MacSection
 from ..settings import Settings, settings
 from ..state import MAX_CORES, MAX_PROCS, app_state, empty_mac_section, fit_text
+from .common import CachedSectionSource, StateClock, finite_number
 
 logger = logging.getLogger(__name__)
 
 POLL_TIMEOUT_S = 2.0
 MAC_POLL_INTERVAL_S = 2.0
+
+# A macmon that is down (the Mac asleep) fails every 2 s. Log the transition,
+# then one reminder every 300 failures (~10 minutes), not 43k lines a day.
+FAILURE_LOG_EVERY = 300
 
 # The contract's caps for the two string fields sourced from macmon.
 MAX_HOST_CHARS = 24
@@ -40,19 +44,6 @@ MAX_PROC_NAME_BYTES = 21
 # A body without these cannot fill the card; it is a failed poll, not a
 # partially blank section.
 REQUIRED_KEYS = ("load", "cpu", "mem", "disk", "net")
-
-
-def finite_number(value: object) -> float | None:
-    """A finite float, or ``None`` for anything JSON cannot carry.
-
-    ``bool`` is rejected despite being an ``int``; ``NaN`` and the infinities
-    would make the FastAPI response invalid JSON, so they normalize to None.
-    """
-
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return number if math.isfinite(number) else None
 
 
 def _block(payload: Mapping, key: str) -> Mapping | None:
@@ -112,7 +103,7 @@ def _procs(raw: object) -> list[MacProc]:
         if not isinstance(name, str):
             name = ""
         else:
-            name = fit_text(name[:21], MAX_PROC_NAME_BYTES)
+            name = fit_text(name[:MAX_PROC_NAME_BYTES], MAX_PROC_NAME_BYTES)
         procs.append(
             MacProc(
                 pid=_non_negative_int(entry.get("pid")),
@@ -224,14 +215,7 @@ def mac_configured(config: Settings = settings) -> bool:
     return bool(config.macmon_url.strip())
 
 
-class _LiveStateClock:
-    """Follow ``app_state.clock`` even when tests swap it under us."""
-
-    def now(self) -> float:
-        return app_state.clock.now()
-
-
-class MacSource:
+class MacSource(CachedSectionSource[MacSection]):
     """Poll ``settings.macmon_url`` into the mac cache."""
 
     def __init__(
@@ -245,12 +229,13 @@ class MacSource:
     ) -> None:
         config = config if config is not None else settings
         self._cache = cache if cache is not None else app_state.mac
-        self._clock: Clock = clock or _LiveStateClock()
+        self._clock: Clock = clock or StateClock(lambda: app_state.clock)
         resolved = url if url is not None else config.macmon_url
         self._url = resolved.strip()
         self._client = client
         self._owns_client = client is None
         self._last_ok = False
+        self._failures = 0
         self._seq = 0
 
     @property
@@ -279,53 +264,68 @@ class MacSource:
 
         if self._client is not None and self._owns_client:
             await self._client.aclose()
-        self._client = None
+            self._client = None
 
-    def _last_or_empty(self, now: float | Clock) -> MacSection:
-        view = self._cache.view(now)
-        return view.value if view.value is not None else empty_mac_section()
+    def _empty(self) -> MacSection:
+        return empty_mac_section()
 
-    def _failed(self, now: float | Clock) -> MacSection:
+    def _failed(
+        self, now: float | Clock, message: str, *args: object
+    ) -> MacSection:
+        """Count one failed poll, log it if due, and keep the last sample.
+
+        macmon down is a steady state (the Mac sleeps), so only the first
+        failure of a streak and every ``FAILURE_LOG_EVERY``-th after it warn.
+        """
+
         self._last_ok = False
-        self._cache.invalidate()
-        return self._last_or_empty(now)
+        self._failures += 1
+        if self._failures == 1 or self._failures % FAILURE_LOG_EVERY == 0:
+            logger.warning(message, *args)
+        return self._keep_last(now)
 
     async def poll(self, now: float | Clock) -> MacSection:
         """Fetch and publish; a failure keeps the last sample and goes offline."""
 
         if not self._url:
-            logger.warning("macmon is not configured; keeping the last mac sample")
-            return self._failed(now)
+            return self._failed(
+                now, "macmon is not configured; keeping the last mac sample"
+            )
+        if not self._url.lower().startswith(("http://", "https://")):
+            # A scheme-less MACMON_URL would raise deep inside httpx, after the
+            # mock transport has already made a response; fail it as config.
+            return self._failed(now, "macmon URL is not an http(s) URL")
 
         try:
             response = await self._client_or_create().get(
                 self._url, timeout=POLL_TIMEOUT_S
             )
-        except httpx.HTTPError as exc:
-            logger.warning("macmon poll failed: %s", type(exc).__name__)
-            return self._failed(now)
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            return self._failed(now, "macmon poll failed: %s", type(exc).__name__)
 
         if response.status_code != 200:
-            logger.warning("macmon poll failed with status %d", response.status_code)
-            return self._failed(now)
+            return self._failed(
+                now, "macmon poll failed with status %d", response.status_code
+            )
 
         try:
             payload = response.json()
         except (ValueError, TypeError):
-            logger.warning("macmon body is not valid JSON")
-            return self._failed(now)
+            return self._failed(now, "macmon body is not valid JSON")
 
         section = mac_from_payload(payload, seq=self._seq + 1)
         if section is None:
-            logger.warning("macmon payload has no usable sample")
-            return self._failed(now)
+            return self._failed(now, "macmon payload has no usable sample")
 
         # ``publish`` takes a Clock, never epoch seconds: the app-state clock
         # (or the test clock injected as this source's clock) stamps the age.
         self._cache.publish(section, self._clock)
         self._seq = section.seq
         self._last_ok = True
-        logger.info(
+        if self._failures:
+            logger.info("macmon recovered after %d failed polls", self._failures)
+            self._failures = 0
+        logger.debug(
             "macmon: %.1f%% cpu, %.1f%% gpu, %d cores, %d procs",
             section.cpu_pct,
             section.gpu_pct,
@@ -347,7 +347,7 @@ class MacPoller:
     ) -> None:
         self._source = source
         self._interval_s = interval_s
-        self._clock = clock or _LiveStateClock()
+        self._clock = clock or StateClock(lambda: app_state.clock)
         self._sleep = sleep or asyncio.sleep
 
     async def poll_once(self) -> bool:

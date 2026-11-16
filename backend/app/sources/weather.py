@@ -9,7 +9,6 @@ source offline; the poller decides when to try again.
 
 import asyncio
 import logging
-import math
 from collections.abc import Awaitable, Callable, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -20,6 +19,7 @@ from ..clock import Clock
 from ..models import WeatherSection
 from ..settings import Settings, settings
 from ..state import MAX_HOURLY, app_state, empty_weather_section, fit_text
+from .common import CachedSectionSource, StateClock, clock_for_publish, finite_number
 
 logger = logging.getLogger(__name__)
 
@@ -35,19 +35,6 @@ HOURLY_FIELDS = "temperature_2m"
 # The firmware uses -1 when Open-Meteo sends no code; the panel renders it as
 # "unknown" rather than inventing clear skies.
 UNKNOWN_CODE = -1
-
-
-def finite_number(value: object) -> float | None:
-    """A finite float, or ``None`` for anything JSON cannot carry.
-
-    ``bool`` is rejected despite being an ``int``; ``NaN`` and the infinities
-    would make the FastAPI response invalid JSON, so they normalize to None.
-    """
-
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return number if math.isfinite(number) else None
 
 
 def _block(payload: object, key: str) -> Mapping | None:
@@ -133,14 +120,7 @@ def weather_from_payload(payload: object, *, label: str) -> WeatherSection | Non
     )
 
 
-class _LiveStateClock:
-    """Follow ``app_state.clock`` even when tests swap it under us."""
-
-    def now(self) -> float:
-        return app_state.clock.now()
-
-
-class WeatherSource:
+class WeatherSource(CachedSectionSource[WeatherSection]):
     """Poll Open-Meteo into the weather cache."""
 
     def __init__(
@@ -153,7 +133,7 @@ class WeatherSource:
     ) -> None:
         self._config = config if config is not None else settings
         self._cache = cache if cache is not None else app_state.weather
-        self._clock: Clock = clock or _LiveStateClock()
+        self._clock: Clock = clock or StateClock(lambda: app_state.clock)
         self._client = client
         self._owns_client = client is None
         self._label = fit_text(self._config.weather_label[:24], 24)
@@ -208,27 +188,15 @@ class WeatherSource:
 
         if self._client is not None and self._owns_client:
             await self._client.aclose()
-        self._client = None
-
-    def _publish_clock(self, now: float | Clock) -> Clock:
-        # ``publish`` takes a Clock, never epoch seconds. When the caller hands
-        # us a clock (tests do) use it; a float now means "the app's clock".
-        if isinstance(now, Clock):
-            return now
-        return self._clock
+            self._client = None
 
     def _empty(self) -> WeatherSection:
         section = empty_weather_section()
         return section.model_copy(update={"label": self._label})
 
-    def _last_or_empty(self, now: float | Clock) -> WeatherSection:
-        view = self._cache.view(now)
-        return view.value if view.value is not None else self._empty()
-
     def _failed(self, now: float | Clock) -> WeatherSection:
         self._last_ok = False
-        self._cache.invalidate()
-        return self._last_or_empty(now)
+        return self._keep_last(now)
 
     async def poll(self, now: float | Clock) -> WeatherSection:
         """Fetch and publish; a failure keeps the last sample and goes offline."""
@@ -258,7 +226,7 @@ class WeatherSource:
             logger.warning("Open-Meteo payload has no usable weather sample")
             return self._failed(now)
 
-        self._cache.publish(section, self._publish_clock(now))
+        self._cache.publish(section, clock_for_publish(now, self._clock))
         self._last_ok = True
         logger.info(
             "weather: %.1f C, code %d, %d%%, wind %.0f km/h, today %.0f/%.0f",
@@ -286,7 +254,7 @@ class WeatherPoller:
         self._source = source
         self._interval_s = interval_s
         self._retry_s = retry_s
-        self._clock = clock or _LiveStateClock()
+        self._clock = clock or StateClock(lambda: app_state.clock)
         self._sleep = sleep or asyncio.sleep
 
     async def poll_once(self) -> bool:

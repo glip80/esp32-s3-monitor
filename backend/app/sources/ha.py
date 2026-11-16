@@ -18,6 +18,7 @@ from ..clock import Clock
 from ..models import Device, DeviceKind, DevicesSection
 from ..settings import Settings, settings
 from ..state import MAX_DEVICES, app_state, empty_devices_section, fit_text
+from .common import CachedSectionSource, StateClock, clock_for_publish
 
 logger = logging.getLogger(__name__)
 
@@ -133,13 +134,6 @@ class HaActionError(Exception):
         self.message = message
 
 
-class _LiveStateClock:
-    """Follow ``app_state.clock`` even when tests swap it under us."""
-
-    def now(self) -> float:
-        return app_state.clock.now()
-
-
 def ha_configured(config: Settings = settings) -> bool:
     """The poller only runs when both the URL and the token are set."""
 
@@ -228,7 +222,7 @@ def sort_key(device: Device) -> tuple[int, int, str, str]:
     )
 
 
-class HaSource:
+class HaSource(CachedSectionSource[DevicesSection]):
     """Poll ``/api/states`` into a devices cache and proxy service calls."""
 
     def __init__(
@@ -241,7 +235,7 @@ class HaSource:
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._cache = cache if cache is not None else app_state.devices
-        self._clock: Clock = clock or _LiveStateClock()
+        self._clock: Clock = clock or StateClock(lambda: app_state.clock)
         resolved_base = base_url if base_url is not None else settings.ha_url
         resolved_base = resolved_base.strip().rstrip("/")
         if not resolved_base and client is not None:
@@ -273,22 +267,14 @@ class HaSource:
 
         if self._client is not None and self._owns_client:
             await self._client.aclose()
-        self._client = None
-
-    def _publish_clock(self, now: float | Clock) -> Clock:
-        # ``publish`` takes a Clock, never epoch seconds. When the caller hands
-        # us a clock (tests do) use it; a float now means "the app's clock".
-        if isinstance(now, Clock):
-            return now
-        return self._clock
+            self._client = None
 
     async def poll(self, now: float | Clock) -> DevicesSection:
         """Fetch every state, normalize and publish; failure keeps the last."""
 
         if not self._base_url:
             logger.warning("Home Assistant is not configured; keeping the last devices")
-            self._cache.invalidate()
-            return self._last_or_empty(now)
+            return self._keep_last(now)
 
         try:
             response = await self._client_or_create().get(
@@ -296,17 +282,15 @@ class HaSource:
                 timeout=POLL_TIMEOUT_S,
                 headers=self._auth_headers(),
             )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             logger.warning("Home Assistant poll failed: %s", type(exc).__name__)
-            self._cache.invalidate()
-            return self._last_or_empty(now)
+            return self._keep_last(now)
 
         if response.status_code != 200:
             logger.warning(
                 "Home Assistant poll failed with status %d", response.status_code
             )
-            self._cache.invalidate()
-            return self._last_or_empty(now)
+            return self._keep_last(now)
 
         try:
             payload = response.json()
@@ -314,8 +298,7 @@ class HaSource:
                 raise ValueError("states body is not an array")
         except (ValueError, TypeError):
             logger.warning("Home Assistant states body is not valid JSON")
-            self._cache.invalidate()
-            return self._last_or_empty(now)
+            return self._keep_last(now)
 
         devices = [
             device
@@ -328,7 +311,7 @@ class HaSource:
             active_total=sum(1 for device in devices if device.active),
             items=devices[:MAX_DEVICES],
         )
-        self._cache.publish(section, self._publish_clock(now))
+        self._cache.publish(section, clock_for_publish(now, self._clock))
         logger.info(
             "Home Assistant: %d devices, %d active", section.total, section.active_total
         )
@@ -361,7 +344,7 @@ class HaSource:
                 exc.response.status_code,
             )
             raise
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             logger.warning(
                 "Home Assistant action %s.%s failed: %s",
                 domain,
@@ -409,9 +392,8 @@ class HaSource:
     def _section(self, now: float | Clock) -> DevicesSection | None:
         return self._cache.view(now).value
 
-    def _last_or_empty(self, now: float | Clock) -> DevicesSection:
-        view = self._cache.view(now)
-        return view.value if view.value is not None else empty_devices_section()
+    def _empty(self) -> DevicesSection:
+        return empty_devices_section()
 
     def _find(self, entity_id: str, now: float | Clock) -> Device | None:
         section = self._section(now)
@@ -461,7 +443,7 @@ class HaSource:
         )
         self._cache.publish(
             section.model_copy(update={"items": items, "active_total": active_total}),
-            self._publish_clock(now),
+            clock_for_publish(now, self._clock),
         )
 
     async def _reread(
@@ -475,7 +457,7 @@ class HaSource:
                 timeout=ACTION_TIMEOUT_S,
                 headers=self._auth_headers(),
             )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             logger.info(
                 "Home Assistant re-read of %s failed: %s", entity_id, type(exc).__name__
             )
@@ -505,7 +487,7 @@ class HaPoller:
     ) -> None:
         self._source = source
         self._interval_s = interval_s
-        self._clock = clock or _LiveStateClock()
+        self._clock = clock or StateClock(lambda: app_state.clock)
 
     async def poll_once(self) -> None:
         await self._source.poll(self._clock.now())

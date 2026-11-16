@@ -417,3 +417,20 @@ def test_lifespan_starts_the_poller_when_configured(monkeypatch):
         assert started.wait(1.0)
         assert client.get("/healthz").status_code == 200
 
+
+
+def test_aclose_leaves_an_injected_client_open(clock, cache):
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=states())
+        )
+    )
+    source = HaSource(
+        cache=cache, clock=clock, base_url="http://ha.test", token=TOKEN, client=client
+    )
+
+    asyncio.run(source.poll(clock))
+    asyncio.run(source.aclose())
+
+    assert client.is_closed is False
+    asyncio.run(client.aclose())

@@ -7,6 +7,7 @@ thing that touches HTTP.
 
 import asyncio
 import json
+import logging
 import pathlib
 import threading
 
@@ -19,6 +20,7 @@ from app.cache import SectionCache
 from app.clock import FakeClock
 from app.models import MacSection
 from app.sources.mac import (
+    FAILURE_LOG_EVERY,
     MAC_POLL_INTERVAL_S,
     MacPoller,
     MacSource,
@@ -35,6 +37,14 @@ URL = "http://macmon.test:9100/metrics.json"
 
 def payload() -> dict:
     return json.loads(FIXTURE.read_text())
+
+
+def _warnings(caplog) -> list[logging.LogRecord]:
+    return [
+        record
+        for record in caplog.records
+        if record.name == "app.sources.mac" and record.levelno == logging.WARNING
+    ]
 
 
 def _serve(body: object) -> httpx.Response:
@@ -248,7 +258,9 @@ def test_a_missing_field_is_null_not_a_crash(clock, cache):
     assert mac_from_payload([], seq=1) is None
 
 
-def test_a_nan_value_becomes_null_and_never_reaches_the_wire(clock, cache):
+def test_non_finite_values_become_safe_defaults_and_never_reach_the_wire(
+    clock, cache
+):
     bad = payload()
     bad["cpu"] = float("nan")
     bad["gpu"] = float("inf")
@@ -306,6 +318,102 @@ def test_an_invalid_body_is_a_failed_poll(clock, cache):
         asyncio.run(source.poll(clock))
         assert source.last_poll_ok is False
         assert source.cache.view(clock).online is False
+
+
+def test_a_scheme_less_url_is_a_failed_poll_not_an_exception(clock, cache, caplog):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("a scheme-less URL must not be requested")
+
+    source = make_source(handler, clock, cache, url="macmon.test/metrics.json")
+    with caplog.at_level(logging.WARNING, logger="app.sources.mac"):
+        section = asyncio.run(source.poll(clock))
+
+    assert section.seq == 0
+    assert source.last_poll_ok is False
+    assert cache.view(clock).online is False
+    warnings = _warnings(caplog)
+    assert len(warnings) == 1
+    assert "http(s)" in warnings[0].getMessage()
+
+
+def test_an_unparseable_url_is_a_failed_poll_not_an_exception(clock, cache):
+    source = make_source(
+        lambda request: httpx.Response(200, json=payload()),
+        clock,
+        cache,
+        url="http://[::1",
+    )
+    section = asyncio.run(source.poll(clock))
+
+    assert section.seq == 0
+    assert source.last_poll_ok is False
+    assert cache.view(clock).online is False
+
+
+def test_failures_log_one_warning_then_every_300_and_reset_on_success(
+    clock, cache, caplog
+):
+    mode = {"status": 500}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(mode["status"], json=payload())
+
+    source = make_source(handler, clock, cache)
+
+    with caplog.at_level(logging.WARNING, logger="app.sources.mac"):
+        asyncio.run(source.poll(clock))
+        assert len(_warnings(caplog)) == 1
+
+        for _ in range(FAILURE_LOG_EVERY - 2):
+            asyncio.run(source.poll(clock))
+        assert len(_warnings(caplog)) == 1
+
+        asyncio.run(source.poll(clock))  # FAILURE_LOG_EVERY-th failure
+        assert len(_warnings(caplog)) == 2
+
+        mode["status"] = 200
+        asyncio.run(source.poll(clock))  # recovery resets the streak
+        mode["status"] = 500
+        asyncio.run(source.poll(clock))  # first failure of a new streak
+        assert len(_warnings(caplog)) == 3
+
+
+def test_a_successful_poll_warns_nothing_and_logs_at_debug(clock, cache, caplog):
+    source = make_source(
+        lambda request: httpx.Response(200, json=payload()), clock, cache
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="app.sources.mac"):
+        asyncio.run(source.poll(clock))
+
+    assert _warnings(caplog) == []
+    assert not [
+        record
+        for record in caplog.records
+        if record.name == "app.sources.mac" and record.levelno >= logging.INFO
+    ]
+    assert [
+        record
+        for record in caplog.records
+        if record.name == "app.sources.mac"
+        and record.levelno == logging.DEBUG
+        and "macmon:" in record.getMessage()
+    ]
+
+
+def test_aclose_leaves_an_injected_client_open(clock, cache):
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=payload())
+        )
+    )
+    source = MacSource(cache=cache, clock=clock, url=URL, client=client)
+
+    asyncio.run(source.poll(clock))
+    asyncio.run(source.aclose())
+
+    assert client.is_closed is False
+    asyncio.run(client.aclose())
 
 
 def test_mac_configured_requires_a_url():

@@ -382,3 +382,18 @@ def test_lifespan_starts_no_weather_poller_when_disabled(monkeypatch):
 
     with TestClient(main.app) as client:
         assert client.get("/healthz").status_code == 200
+
+
+def test_aclose_leaves_an_injected_client_open(clock, cache):
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json=payload())
+        )
+    )
+    source = WeatherSource(cache=cache, clock=clock, config=Config(), client=client)
+
+    asyncio.run(source.poll(clock))
+    asyncio.run(source.aclose())
+
+    assert client.is_closed is False
+    asyncio.run(client.aclose())
