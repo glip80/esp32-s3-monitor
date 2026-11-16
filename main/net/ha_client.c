@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
@@ -524,7 +525,10 @@ esp_err_t ha_start(void)
     /* The cJSON hooks come from json_psram_init() at boot and this component
        must not install them again: a poll that is already running would be
        switched to a different allocator mid-parse. */
-    if (xTaskCreate(ha_task, "ha_poll", 8192, &s_ctx, 3, &s_task) != pdPASS) {
+    /* Stack in PSRAM: the parse target and the 192 KB body already are, and
+       internal RAM has to serve Wi-Fi, LVGL and the other pollers. */
+    if (xTaskCreateWithCaps(ha_task, "ha_poll", 8192, &s_ctx, 3, &s_task,
+                            MALLOC_CAP_SPIRAM) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     s_started = true;
