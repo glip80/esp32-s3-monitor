@@ -1,0 +1,20 @@
+data: {"id":"chatcmpl-9f3a","object":"chat.completion.chunk","created":1794771083,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9f3a","object":"chat.completion.chunk","created":1794771083,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"reasoning_content":"The user asks about the ocean, "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9f3a","object":"chat.completion.chunk","created":1794771084,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"reasoning_content":"so I should answer briefly."},"finish_reason":null}]}
+
+: keep-alive
+
+data: {"id":"chatcmpl-9f3a","object":"chat.completion.chunk","created":1794771084,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":"[cur"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9f3a","object":"chat.completion.chunk","created":1794771084,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":"ious] The ocean "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9f3a","object":"chat.completion.chunk","created":1794771085,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":"covers 70%."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9f3a","object":"chat.completion.chunk","created":1794771085,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9f3a","object":"chat.completion.chunk","created":1794771085,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

@@ -1,6 +1,7 @@
 """Test environment: a valid token and no upstream sources before the app loads."""
 
 import os
+import tempfile
 
 import pytest
 
@@ -19,6 +20,12 @@ for _name in (
     "CA_CERTFILE",
 ):
     os.environ[_name] = ""
+
+# The AI session store creates its schema on first use. A temp file keeps every
+# test (and every lifespan start) away from /data/ai.sqlite3 on the host.
+os.environ["AI_DB_PATH"] = os.path.join(
+    tempfile.mkdtemp(prefix="panel-hub-ai-"), "ai.sqlite3"
+)
 
 
 @pytest.fixture(autouse=True)

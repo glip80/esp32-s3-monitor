@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     ai_key: str = ""
     ai_model: str = ""
     ai_db_path: str = "/data/ai.sqlite3"
+    ai_persona: str = "Pixl, the face on a 7-inch home instrument panel"
+    ai_max_tokens: int = Field(default=120, ge=1)
+    ai_temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     panel_base_url: str = ""
     panel_token: str = ""
     ca_certfile: str = ""

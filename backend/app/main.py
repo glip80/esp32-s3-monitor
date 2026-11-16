@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -6,8 +7,16 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from .auth import UnauthorizedError
-from .routes import actions_router, cameras_router, mac_router, state_router
+from .routes import (
+    actions_router,
+    ai_router,
+    cameras_router,
+    mac_router,
+    state_router,
+)
+from .sessions import session_store
 from .settings import settings
+from .sources.ai import ai_source
 from .sources.cameras import (
     CameraPoller,
     CameraPrefetcher,
@@ -18,6 +27,8 @@ from .sources.ha import HaPoller, ha_configured, ha_source
 from .sources.mac import MacPoller, mac_configured, mac_source
 from .sources.weather import WeatherPoller, weather_source
 from .tab import TAB_HEADER, tab_state
+
+logger = logging.getLogger(__name__)
 
 UNAUTHORIZED_BODY = {
     "ok": False,
@@ -41,6 +52,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
 
     tasks: list[asyncio.Task] = []
+
+    # Seven days of chat is the whole retention policy; a missing volume must
+    # not stop the hub, so the prune is best-effort and the store opens lazily
+    # again on the next request.
+    try:
+        session_store.prune()
+    except Exception as exc:  # noqa: BLE001 - startup must survive a bad volume
+        logger.warning("ai session prune failed: %s", type(exc).__name__)
+
     if ha_configured(settings):
         tasks.append(asyncio.create_task(HaPoller(ha_source).run(), name="ha-poller"))
     if mac_configured(settings):
@@ -76,6 +96,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await mac_source.aclose()
         await weather_source.aclose()
         await camera_source.aclose()
+        await ai_source.aclose()
 
 
 app = FastAPI(
@@ -126,3 +147,4 @@ app.include_router(state_router)
 app.include_router(mac_router)
 app.include_router(actions_router)
 app.include_router(cameras_router)
+app.include_router(ai_router)
