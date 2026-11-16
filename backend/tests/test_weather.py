@@ -353,6 +353,7 @@ def test_the_published_sample_reaches_the_state_document():
 def test_lifespan_starts_the_weather_poller(monkeypatch):
     import app.main as main
 
+    monkeypatch.setattr(main.settings, "weather_enabled", True)
     started = threading.Event()
 
     class FakePoller:
@@ -367,4 +368,17 @@ def test_lifespan_starts_the_weather_poller(monkeypatch):
 
     with TestClient(main.app) as client:
         assert started.wait(1.0)
+        assert client.get("/healthz").status_code == 200
+
+
+def test_lifespan_starts_no_weather_poller_when_disabled(monkeypatch):
+    import app.main as main
+
+    def must_not_start(*args, **kwargs):
+        raise AssertionError("the weather poller started while disabled")
+
+    monkeypatch.setattr(main.settings, "weather_enabled", False)
+    monkeypatch.setattr(main, "WeatherPoller", must_not_start)
+
+    with TestClient(main.app) as client:
         assert client.get("/healthz").status_code == 200

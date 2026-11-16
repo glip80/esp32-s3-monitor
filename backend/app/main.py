@@ -21,18 +21,21 @@ UNAUTHORIZED_BODY = {
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Start the source loops for as long as the app serves.
 
-    Weather has defaults, so its loop always starts. Home Assistant runs only
-    when both its URL and token exist: an unconfigured hub (including every
-    test run, where the conftest blanks ``HASS_TOKEN``) must not open a
-    connection or leave a background task.
+    Weather has defaults and runs unless ``WEATHER_ENABLED=false``. Home
+    Assistant runs only when both its URL and token exist: an unconfigured hub
+    (including every test run, where the conftest blanks ``HASS_TOKEN``) must
+    not open a connection or leave a background task.
     """
 
     tasks: list[asyncio.Task] = []
     if ha_configured(settings):
         tasks.append(asyncio.create_task(HaPoller(ha_source).run(), name="ha-poller"))
-    tasks.append(
-        asyncio.create_task(WeatherPoller(weather_source).run(), name="weather-poller")
-    )
+    if settings.weather_enabled:
+        tasks.append(
+            asyncio.create_task(
+                WeatherPoller(weather_source).run(), name="weather-poller"
+            )
+        )
     try:
         yield
     finally:

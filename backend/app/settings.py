@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     panel_base_url: str = ""
     panel_token: str = ""
     ca_certfile: str = ""
+    weather_enabled: bool = True
     weather_lat: float = 32.1663
     weather_lon: float = 34.8433
     weather_label: str = "HERZLIYA"

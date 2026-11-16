@@ -9,9 +9,11 @@ cd "$ROOT"
 make certs
 cd backend
 
-# The test token, and no upstream Home Assistant token, for this process only.
+# The test token, no upstream Home Assistant token, and no weather poll for
+# this process only: the smoke must not need egress to Open-Meteo.
 export BACKEND_TOKEN=test-token
 export HASS_TOKEN=
+export WEATHER_ENABLED=false
 
 log=$(mktemp "${TMPDIR:-/tmp}/panel-hub-tls.XXXXXX")
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8097 \
