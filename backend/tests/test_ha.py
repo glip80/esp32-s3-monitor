@@ -11,7 +11,13 @@ import pytest
 from app.cache import SectionCache
 from app.clock import FakeClock
 from app.models import DevicesSection
-from app.sources.ha import KIND_RANK, HaPoller, HaSource, ha_configured
+from app.sources.ha import (
+    KIND_RANK,
+    ActionRejected,
+    HaPoller,
+    HaSource,
+    ha_configured,
+)
 
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "ha_states.json"
 PARITY_FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "ha_parity_states.json"
@@ -302,6 +308,41 @@ def test_housekeeping_suffixes_are_dropped_case_sensitively(clock, cache):
     section = asyncio.run(make_source(handler, clock, cache).poll(clock))
 
     assert [item.entity_id for item in section.items] == ["light.kitchen"]
+
+
+def test_entity_ids_outside_the_home_assistant_charset_are_dropped(clock, cache):
+    payload = [
+        {"entity_id": "light.kitchen", "state": "on", "attributes": {}},
+        {"entity_id": "Light.Kitchen", "state": "on", "attributes": {}},
+        {"entity_id": "light.kitchen/../config", "state": "on", "attributes": {}},
+        {"entity_id": "light.kitchen extra", "state": "on", "attributes": {}},
+        {"entity_id": "light.h%2Fkitchen", "state": "on", "attributes": {}},
+        {"entity_id": "light.hé", "state": "on", "attributes": {}},
+        {"entity_id": "light.", "state": "on", "attributes": {}},
+        {"entity_id": ".kitchen", "state": "on", "attributes": {}},
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload)
+
+    section = asyncio.run(make_source(handler, clock, cache).poll(clock))
+
+    assert [item.entity_id for item in section.items] == ["light.kitchen"]
+
+
+def test_an_invalid_entity_id_is_rejected_before_any_request(clock, cache):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=states())
+
+    source = make_source(handler, clock, cache)
+
+    with pytest.raises(ActionRejected):
+        asyncio.run(source.call("light.kitchen/../config", "turn_off", clock))
+
+    assert seen == []
 
 
 def test_malformed_payload_is_a_failed_poll(clock, cache):

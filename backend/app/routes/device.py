@@ -39,8 +39,8 @@ router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_token)])
 # verification.
 _ota_lock = threading.Lock()
 
-# The panel's upload is capped before it is buffered; the board's own slot is
-# 4 MiB, so a larger body cannot be a valid image.
+# The panel's upload is capped before it is buffered, at exactly the board's own
+# slot size: a larger body cannot be a valid image.
 MAX_UPLOAD_BYTES = MAX_OTA_BYTES
 
 
@@ -100,12 +100,11 @@ def read_device() -> JSONResponse:
 async def upload_firmware(request: Request) -> JSONResponse:
     """Forward one raw image and wait for the board to boot it.
 
-    The request stays open for the whole update: the upload (its timeout
-    scales with the body: 30 s minimum, about 210 s at the 4 MiB cap) plus up
-    to 60 s of version/partition watching. Expect roughly 95 s in practice for
-    the current 1.4 MiB image; the enforced worst case is the upload timeout
-    plus 60 s (about 135 s for 1.4 MiB, ~270 s at the cap). The caller's
-    timeout must exceed that. A second upload while one is running is 409
+    The body is capped at ``MAX_UPLOAD_BYTES`` before it is buffered. The
+    request then stays open for the upload plus the boot verification; the
+    timeout arithmetic lives in ``app.sources.board`` (``ota_upload_timeout``
+    and ``OTA_VERIFY_TIMEOUT_S``), so the caller's timeout must exceed what
+    those constants compute. A second upload while one is running is 409
     ``ota_in_progress``.
     """
 
@@ -121,7 +120,10 @@ async def _ota_response(request: Request) -> JSONResponse:
     try:
         image = await _read_image(request)
     except _ImageTooLarge:
-        return _error(413, "ota_too_large", "firmware image is larger than 4 MiB")
+        slot_mib = MAX_UPLOAD_BYTES // (1024 * 1024)
+        return _error(
+            413, "ota_too_large", f"firmware image is larger than {slot_mib} MiB"
+        )
     except _EmptyImage:
         return _error(400, "empty_image", "no firmware image in the body")
     except ClientDisconnect:

@@ -55,13 +55,20 @@ dead upstream keeps its last value on screen with the freshness lost.
 
 | Source | Upstream | Interval | Cache TTL |
 |---|---|---|---|
-| Home Assistant | `GET /api/states` | 30 s | 30 s |
-| Weather | Open-Meteo forecast | 15 min (15 s after a failure) | 15 min |
-| Cameras | `GET /api/overview` | 15 s | 15 s |
-| Camera stills | `GET /api/frame?...` | 15 s, cameras tab only | 15 s |
-| Mac | `macmon /metrics.json` | 2 s | 2 s |
+| Home Assistant | `GET /api/states` | 30 s | 45 s |
+| Weather | Open-Meteo forecast | 15 min (15 s after a failure) | 30 min |
+| Cameras | `GET /api/overview` | 15 s | 20 s |
+| Camera stills | `GET /api/frame?...` | 15 s, cameras tab only | — |
+| Mac | `macmon /metrics.json` | 2 s | 3 s |
 | Board | `GET /api/metrics` | 5 s | 15 s |
 | Board OTA verify | `GET /api/metrics` | 1 s for up to 60 s | — |
+
+A cache TTL is a backstop for a source that stops publishing without saying
+so, not the poll cadence. Every poller sleeps *after* its fetch, so one cycle
+costs interval + fetch, and every failed fetch calls `invalidate()`; the TTL
+therefore sits above one cycle (or, for the board, above three missed polls).
+Equal TTL/interval values would mark a healthy source offline for the fetch
+duration of every cycle.
 
 Source loops start only when their configuration is complete: HA needs
 `HA_URL` and `HASS_TOKEN`; macmon needs `MACMON_URL`; cameras need `CAM_URL`;
@@ -76,6 +83,12 @@ devices | cameras | mac | ai`. The hint is recorded only after an authenticated
 last hint is `cameras` and younger than 60 s (four missed state polls), so a
 panel that loses power while on that tab does not leave ffmpeg running on the
 dashboard forever.
+
+That prefetch is not a wall-latency cache. It stores each still, which moves
+`frame_seq`/`frame_age_s` and keeps the camera metadata warm, but the frame
+route refetches the JPEG from the dashboard on every request and only then
+returns it: a panel that opens the wall always gets a current still, and a
+dashboard that has gone away is a 502 rather than a stale picture.
 
 ## HTTP contract
 
@@ -208,6 +221,13 @@ The container runs as uid 10001, has `read_only: true`, a `tmpfs` at `/tmp`,
 started with `--ssl-keyfile /certs/hub.key --ssl-certfile /certs/hub.crt`, so
 there is no plain-HTTP listener on 8097.
 
+Those bind mounts keep the host's ownership and mode. Docker Desktop on macOS
+remaps the owner, so a 0600 `hub.key` is readable; a Linux host does not. There
+the key is owned by your user and uid 10001 cannot open it, and uvicorn exits
+with a permission error on `/certs/hub.key`. Either hand the key to compose as
+a secret (`secrets:` mounts it 0444 and read-only) or set a compose `user:`
+override that matches the key's owner. Do not widen the key mode on the host.
+
 `CA_CERTFILE=/certs/ca.crt` is how the hub verifies the board's leaf; the same
 CA signs both leaves. The CA **key** stays in `backend/certs/ca.key` on the host
 and is never part of the image or a mount.
@@ -322,11 +342,12 @@ it offline and `POST /api/v1/device/ota` cannot reach it.
 | Hub down / port closed | Panel's link dot red; requests time out. | `make backend-state`, `make backend-logs`. |
 | `BACKEND_TOKEN` missing or empty | Container exits during settings validation. | `make backend-provision`, then `make backend-up`. |
 | Certificate missing | Container fails to start (uvicorn cannot read `/certs`). | `make certs`, then `make backend-up`. |
+| `hub.key` unreadable (Linux bind mount) | Container exits; uvicorn reports a permission error on `/certs/hub.key`. | Use compose `secrets:` (0444) or a `user:` override matching the key's owner. |
 | Certificate expired or wrong SAN | TLS error on the panel; `curl` reports certificate verification failed. | Re-mint with `make certs ARGS=--force` and rebuild. |
 | Home Assistant down | Last devices stay; `Devices data is stale`; taps return 502. | `HA_URL`, `HASS_TOKEN`, HA reachability. |
 | HA never configured | Empty devices; `Devices source offline`. | Set `HA_URL` + `HASS_TOKEN`. |
 | Open-Meteo down | Last forecast stays; `Weather data is stale`; retry after 15 s. | Hub egress; set `WEATHER_ENABLED=false` to silence. |
-| macmon down / Mac asleep | Last Mac sample greyed; `online: false` after 2 s. | `make macmon-status`; `MACMON_URL`. |
+| macmon down / Mac asleep | Last Mac sample greyed; `online: false` after 3 s. | `make macmon-status`; `MACMON_URL`. |
 | cam-dashboard down | Last camera list and stills stay; `Cameras data is stale`. | `CAM_URL`, `CAM_USER`, `CAM_PASSWORD`; dashboard health. |
 | oMLX down | AI tab offline; `POST /ai/chat` returns 503 `ai_unavailable`. | `AI_URL`, `AI_KEY`; oMLX on port 8088. |
 | `/data` unwritable | Chat still streams but is not stored; session routes return 503. | Volume permissions; `docker compose logs`. |
@@ -436,6 +457,11 @@ needs only `make backend-up`.
   only to `backend/.env` (600); the hub never prints them.
 - `BACKEND_TOKEN` is compared with `secrets.compare_digest`; the route table is
   behind one dependency, so a new `/api/v1` route cannot accidentally skip auth.
+- Possession of `BACKEND_TOKEN` is the entire authorization model in this
+  version: any client holding it can read both documents, send actions and
+  upload firmware. Panel pairing and per-panel identity are a later plan, so
+  treat the token as the panel's password, keep `backend/.env` at 600, and
+  rotate it with a fresh provision plus reflash if it may have leaked.
 - Upstream credentials travel only in request headers. Error bodies use fixed
   text, and logs contain event names/status codes, not tokens or URLs with
   credentials.
@@ -455,9 +481,10 @@ make backend-test          # cd backend && uv run pytest -v
 
 The suite is hermetic: `backend/tests/conftest.py` sets `BACKEND_TOKEN` to a
 test value and blanks every upstream URL/token, so no test opens a socket to a
-real service. `backend/tests/test_smoke.py` boots the whole app and checks the
-two documents the panel polls. `backend/tests/test_contract.py` validates the
-committed examples against the JSON schemas and parses them into the models.
+real service. `backend/tests/test_smoke.py` boots the whole app, fetches both
+documents and validates those live response bodies against the contract
+schemas. `backend/tests/test_contract.py` validates the committed examples
+against the same schemas and parses them into the models.
 
 `.github/workflows/ci.yml` runs the pytest suite with the contract file excluded,
 then an explicit contract step, then `docker compose config`, on Ubuntu. It

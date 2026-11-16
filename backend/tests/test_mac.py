@@ -426,9 +426,11 @@ def test_mac_configured_requires_a_url():
     assert mac_configured(Config("   ")) is False
 
 
-def test_the_poller_cadence_matches_the_mac_ttl():
+def test_the_poller_cadence_and_ttl_allow_for_the_fetch():
     assert MAC_POLL_INTERVAL_S == 2.0
-    assert MAC_TTL_S == 2.0
+    # The loop sleeps after the fetch, so the backstop must exceed the interval.
+    assert MAC_TTL_S == 3.0
+    assert MAC_TTL_S > MAC_POLL_INTERVAL_S
 
 
 class _FakeSource:

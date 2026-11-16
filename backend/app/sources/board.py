@@ -19,6 +19,7 @@ carry only event names and HTTP status codes.
 
 import asyncio
 import logging
+import ssl
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Literal
 
@@ -252,11 +253,16 @@ class BoardSource:
                 "the board's local CA is not trusted and the poll will fail"
             )
             self._warned_missing_ca = True
+        # An unset CA means the system trust store; the board on the LAN uses
+        # the local CA, so production always sets this. httpx deprecated
+        # ``verify=<path>``, so the configured CA becomes a context. A missing
+        # file raises OSError here, which poll() reports as a failed poll.
+        verify: ssl.SSLContext | bool = True
+        if self._ca_certfile:
+            verify = ssl.create_default_context(cafile=self._ca_certfile)
         return httpx.AsyncClient(
             base_url=self._base_url,
-            # An unset CA means the system trust store; the board on the LAN
-            # uses the local CA, so production always sets this.
-            verify=self._ca_certfile or True,
+            verify=verify,
             timeout=METRICS_TIMEOUT_S,
             # The request carries the shared panel token to a reserved LAN
             # address: never route it through HTTPS_PROXY/ALL_PROXY or read a

@@ -9,6 +9,7 @@ document builder stamps the freshness envelope from that cache.
 
 import asyncio
 import logging
+import re
 
 import httpx
 from pydantic import ValidationError
@@ -25,6 +26,12 @@ logger = logging.getLogger(__name__)
 POLL_TIMEOUT_S = 10.0
 ACTION_TIMEOUT_S = 5.0
 HA_POLL_INTERVAL_S = 30.0
+
+# Home Assistant's entity-id charset. The id is interpolated into an
+# authenticated URL path (``/api/states/{entity_id}``), so anything outside
+# this set - a slash, a space, a percent escape, uppercase - is refused instead
+# of being sent.
+ENTITY_ID_PATTERN = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 HOUSEKEEPING_SUFFIXES = (
     "_child_lock",
@@ -141,11 +148,15 @@ def ha_configured(config: Settings = settings) -> bool:
 
 
 def split_entity_id(entity_id: str) -> tuple[str, str] | None:
-    """``light.kitchen`` -> ``("light", "kitchen")``; ``None`` when malformed."""
+    """``light.kitchen`` -> ``("light", "kitchen")``; ``None`` when malformed.
 
-    domain, separator, object_id = entity_id.partition(".")
-    if not separator or not domain or not object_id:
+    Only Home Assistant's ``domain.object_id`` charset is accepted, so an id
+    that could alter the request path never reaches a URL.
+    """
+
+    if ENTITY_ID_PATTERN.fullmatch(entity_id) is None:
         return None
+    domain, _, object_id = entity_id.partition(".")
     return domain, object_id
 
 

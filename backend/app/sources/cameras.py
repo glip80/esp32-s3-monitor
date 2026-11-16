@@ -396,7 +396,7 @@ class CameraSource(CachedSectionSource[CamerasSection]):
 
 
 class CameraPoller:
-    """The fixed 15 s overview loop; the cameras TTL is the same 15 s."""
+    """The fixed 15 s overview loop; the 20 s TTL backstops a silent source."""
 
     def __init__(
         self,

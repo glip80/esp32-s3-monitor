@@ -102,12 +102,14 @@ def test_each_section_carries_its_own_rev():
     assert body["cameras"]["rev"] == 0
 
 
-def test_section_ttls_match_the_plan():
+def test_section_ttls_are_silent_source_backstops():
+    # Not the poll cadence: the pollers sleep after the fetch, so a cycle is
+    # interval + fetch, and these sit above one cycle.
     assert (WEATHER_TTL_S, DEVICES_TTL_S, CAMERAS_TTL_S, MAC_TTL_S) == (
-        900.0,
-        30.0,
-        15.0,
-        2.0,
+        1800.0,
+        45.0,
+        20.0,
+        3.0,
     )
 
 

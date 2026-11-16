@@ -9,6 +9,7 @@ rollback window costs no real time.
 import asyncio
 import json
 import logging
+import ssl
 import threading
 
 import httpx
@@ -198,7 +199,13 @@ def test_poll_is_https_with_the_configured_ca(monkeypatch):
 
     real_client = httpx.AsyncClient
     captured: dict = {}
+    contexts: list[dict] = []
     seen: list[httpx.Request] = []
+    context = ssl.create_default_context()  # built before the patch below
+
+    def context_factory(**kwargs):
+        contexts.append(kwargs)
+        return context
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
@@ -209,6 +216,7 @@ def test_poll_is_https_with_the_configured_ca(monkeypatch):
         kwargs.pop("verify", None)
         return real_client(transport=httpx.MockTransport(handler), **kwargs)
 
+    monkeypatch.setattr(board_module.ssl, "create_default_context", context_factory)
     monkeypatch.setattr(board_module.httpx, "AsyncClient", factory)
 
     source = BoardSource(
@@ -221,12 +229,39 @@ def test_poll_is_https_with_the_configured_ca(monkeypatch):
 
     asyncio.run(go())
 
+    assert contexts == [{"cafile": CA}]
     assert captured["base_url"] == BASE
-    assert captured["verify"] == CA
+    assert captured["verify"] is context
     assert captured["trust_env"] is False
     assert seen[0].url.scheme == "https"
     assert seen[0].url.path == "/api/metrics"
     assert seen[0].headers["X-Panel-Token"] == TOKEN
+
+
+def test_an_unset_ca_uses_the_system_store(monkeypatch):
+    import app.sources.board as board_module
+
+    real_client = httpx.AsyncClient
+    captured: dict = {}
+
+    def factory(**kwargs):
+        captured.update(kwargs)
+        kwargs.pop("verify", None)
+        return real_client(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200)),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(board_module.httpx, "AsyncClient", factory)
+
+    source = BoardSource(
+        clock=FakeClock(1000.0), base_url=BASE, token=TOKEN, ca_certfile=""
+    )
+    client = source._make_client()
+    asyncio.run(client.aclose())
+
+    assert captured["verify"] is True
+    assert captured["trust_env"] is False
 
 
 def test_an_empty_ca_warns_once_per_process(caplog):

@@ -41,14 +41,15 @@ MAX_CORES = 16
 MAX_PROCS = 8
 MAX_NAME_BYTES = 40
 
-# Freshness backstops per source, as pinned by the plan. A source that fails
-# is expected to call invalidate(); the TTL only catches one that stops
-# publishing silently. The Mac publishes every 2 s, so it goes stale in 2 s;
-# weather polls slowly, so it gets a long leash.
-WEATHER_TTL_S = 900.0
-DEVICES_TTL_S = 30.0
-CAMERAS_TTL_S = 15.0
-MAC_TTL_S = 2.0
+# Freshness backstops per source, not the poll cadence. Every source calls
+# invalidate() when a fetch fails, so a TTL only catches one that stops
+# publishing silently. Every poller sleeps *after* its fetch, so one cycle
+# costs interval + fetch time and the backstop has to sit above that: the Mac
+# polls every 2 s, HA every 30 s, cameras every 15 s and weather every 15 min.
+WEATHER_TTL_S = 1800.0
+DEVICES_TTL_S = 45.0
+CAMERAS_TTL_S = 20.0
+MAC_TTL_S = 3.0
 
 SectionT = TypeVar("SectionT", bound=BaseModel)
 

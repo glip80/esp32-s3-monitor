@@ -95,6 +95,9 @@ def test_action_requires_the_token(client):
         ("sensor.office", "turn_on"),
         ("sun.sun", "turn_on"),
         ("notanentity", "turn_on"),
+        ("Light.Kitchen", "turn_on"),
+        ("light.kitchen/../config", "turn_on"),
+        ("light.kitchen extra", "turn_on"),
         ("light.kitchen", ""),
     ],
 )

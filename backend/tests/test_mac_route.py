@@ -53,8 +53,8 @@ def test_empty_mac_document_is_schema_valid():
     assert body["mac"]["rev"] == 0
 
 
-def test_mac_freshness_follows_the_two_second_ttl():
-    """The Mac publishes every 2 s, so 2 s without a sample is stale."""
+def test_mac_freshness_follows_the_three_second_ttl():
+    """The Mac publishes every 2 s; 3 s is the silent-source backstop."""
 
     app_state.mac.publish(_sample(10))
     first = client.get("/api/v1/mac", headers=HEADERS)
@@ -70,7 +70,7 @@ def test_mac_freshness_follows_the_two_second_ttl():
     assert fresh.json()["mac"]["online"] is True
     assert fresh.json()["mac"]["age_s"] >= 1
 
-    app_state.advance_for_tests(2)
+    app_state.advance_for_tests(3)
     stale = client.get(
         "/api/v1/mac",
         headers={**HEADERS, "If-None-Match": '"stale-validator"'},
@@ -79,7 +79,7 @@ def test_mac_freshness_follows_the_two_second_ttl():
     body = stale.json()
     assert body["mac"]["seq"] == 10
     assert body["mac"]["online"] is False
-    assert body["mac"]["age_s"] >= 3
+    assert body["mac"]["age_s"] >= 4
 
 
 def test_mac_publish_advances_the_shared_rev():

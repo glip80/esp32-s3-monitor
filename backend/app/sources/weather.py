@@ -241,7 +241,7 @@ class WeatherSource(CachedSectionSource[WeatherSection]):
 
 
 class WeatherPoller:
-    """The 900 s loop; after a failed poll it retries once after 15 s."""
+    """The 900 s loop; while polls fail it retries every 15 s."""
 
     def __init__(
         self,

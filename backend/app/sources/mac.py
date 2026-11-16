@@ -336,7 +336,7 @@ class MacSource(CachedSectionSource[MacSection]):
 
 
 class MacPoller:
-    """The fixed 2 s loop; the Mac TTL is the same 2 s."""
+    """The fixed 2 s loop; the 3 s TTL backstops a source that never publishes."""
 
     def __init__(
         self,
