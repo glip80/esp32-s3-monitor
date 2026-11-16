@@ -42,6 +42,13 @@ HUB_IP=${HUB_IP:-$(dotenv HUB_IP || true)}
 BOARD_HOST=${BOARD_HOST:-$(dotenv BOARD_HOST || true)}
 BOARD_IP=${BOARD_IP:-$(dotenv BOARD_IP || true)}
 
+# Remember which addresses the caller actually asked for; a reused certificate
+# set can only satisfy those that are already in its SANs.
+hub_host_given=${HUB_HOST:+1}
+hub_ip_given=${HUB_IP:+1}
+board_host_given=${BOARD_HOST:+1}
+board_ip_given=${BOARD_IP:+1}
+
 HUB_HOST=${HUB_HOST:-ap-mini.local}
 HUB_IP=${HUB_IP:-192.168.68.101}
 BOARD_HOST=${BOARD_HOST:-esp32-panel.local}
@@ -56,12 +63,18 @@ CERT_DIR=${CERT_DIR:-}
 FW_CERT_DIR=${FW_CERT_DIR:-}
 OPENSSL=${OPENSSL:-openssl}
 
+if ! command -v "$OPENSSL" >/dev/null 2>&1; then
+    echo "certs.sh: openssl not found (set OPENSSL to its path)" >&2
+    exit 1
+fi
+
 usage() {
     cat <<'EOF'
 tools/certs.sh [--force|--dev]
 
-  (no flag)  create a missing set, keep an existing one
-  --force    re-mint the CA and both leaves from scratch
+  (no flag)  create a missing set, keep and verify an existing one
+  --force    re-mint the CA and both leaves from scratch; also required to
+             change an address once a set exists
   --dev      mint a 30-day set in certs-dev/, never trusted by the firmware
 
 Writes backend/certs/ (CA, hub and board) and main/net/certs/ (board bundle);
@@ -95,41 +108,81 @@ if [ "$mode" = dev ]; then
     BOARD_DAYS=30
 fi
 
-abs_path() {
+canonical_dir() {
+    # Resolve symlinks and ".." by creating the directory and asking the shell.
+    mkdir -p "$1"
+    (cd "$1" && pwd -P)
+}
+
+under() {
+    # $1 candidate, $2 directory: true when the candidate is that directory or
+    # lives inside it, after both have been canonicalised.
     case "$1" in
-        /*) path=$1 ;;
-        *) path=$PWD/$1 ;;
+        "$2"|"$2"/*) return 0 ;;
+        *) return 1 ;;
     esac
-    printf '%s' "${path%/}"
+}
+
+long_lived_ca() {
+    # A ca.crt still valid in 60 days is somebody's real trust anchor, not a
+    # 30-day dev artefact.
+    [ -f "$1/ca.crt" ] || return 1
+    "$OPENSSL" x509 -checkend 5184000 -noout -in "$1/ca.crt" >/dev/null 2>&1
+}
+
+guard_dev_target() {
+    # $1 variable name, $2 target directory, $3 production certs, $4 production fw certs
+    real=$(canonical_dir "$2")
+    if under "$real" "$3" || under "$real" "$4"; then
+        echo "certs.sh: $1=$real is inside the production set; refusing --dev" >&2
+        echo "  dev output belongs in backend/certs-dev/ and main/net/certs-dev/" >&2
+        exit 1
+    fi
+    if long_lived_ca "$real"; then
+        echo "certs.sh: $1=$real holds a long-lived CA; refusing --dev" >&2
+        echo "  that directory holds a certificate set that is not a dev set" >&2
+        exit 1
+    fi
+    printf '%s' "$real"
 }
 
 # A dev set must never overwrite the files the firmware trusts.
 if [ "$mode" = dev ]; then
     CERT_DIR=${CERT_DIR:-$ROOT/backend/certs-dev}
     FW_CERT_DIR=${FW_CERT_DIR:-$ROOT/main/net/certs-dev}
-    if [ "$(abs_path "$CERT_DIR")" = "$ROOT/backend/certs" ] ||
-        [ "$(abs_path "$FW_CERT_DIR")" = "$ROOT/main/net/certs" ]; then
-        echo "certs.sh: --dev must not write the production directories" >&2
-        echo "  it writes backend/certs-dev/ and main/net/certs-dev/ by default" >&2
-        exit 1
-    fi
+    certs_real=$(cd "$ROOT" && pwd -P)/backend/certs
+    fw_real=$(cd "$ROOT" && pwd -P)/main/net/certs
+    CERT_DIR=$(guard_dev_target CERT_DIR "$CERT_DIR" "$certs_real" "$fw_real")
+    FW_CERT_DIR=$(guard_dev_target FW_CERT_DIR "$FW_CERT_DIR" "$certs_real" "$fw_real")
 else
     CERT_DIR=${CERT_DIR:-$ROOT/backend/certs}
     FW_CERT_DIR=${FW_CERT_DIR:-$ROOT/main/net/certs}
 fi
 
-for name in HUB_HOST HUB_IP BOARD_HOST BOARD_IP; do
-    eval "value=\${$name}"
-    if [ -z "$value" ]; then
-        echo "certs.sh: $name must not be empty" >&2
-        exit 1
-    fi
-done
+validate_host() {
+    # $1 variable name, $2 value
+    case "$2" in
+        ""|*[!A-Za-z0-9.-]*)
+            echo "certs.sh: $1 must be a hostname of [A-Za-z0-9.-], got '$2'" >&2
+            exit 1
+            ;;
+    esac
+}
 
-if ! command -v "$OPENSSL" >/dev/null 2>&1; then
-    echo "certs.sh: openssl not found (set OPENSSL to its path)" >&2
-    exit 1
-fi
+validate_ip() {
+    # $1 variable name, $2 value
+    case "$2" in
+        ""|*[!0-9.]*)
+            echo "certs.sh: $1 must be an IPv4 address of [0-9.], got '$2'" >&2
+            exit 1
+            ;;
+    esac
+}
+
+validate_host HUB_HOST "$HUB_HOST"
+validate_ip HUB_IP "$HUB_IP"
+validate_host BOARD_HOST "$BOARD_HOST"
+validate_ip BOARD_IP "$BOARD_IP"
 
 umask 077
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/panel-hub-certs.XXXXXX")
@@ -150,7 +203,7 @@ distinguished_name = dn
 CN = $2
 
 [ v3_ca ]
-basicConstraints       = critical, CA:TRUE
+basicConstraints       = critical, CA:TRUE, pathlen:0
 keyUsage               = critical, keyCertSign, cRLSign
 subjectKeyIdentifier   = hash
 
@@ -249,8 +302,49 @@ for f in ca.crt ca.key hub.crt hub.key board.crt board.key; do
     fi
 done
 
+verify_existing() {
+    if ! "$OPENSSL" verify -CAfile "$CERT_DIR/ca.crt" \
+        "$CERT_DIR/hub.crt" "$CERT_DIR/board.crt" >/dev/null 2>&1; then
+        echo "certs.sh: the existing set in $CERT_DIR does not verify against its CA" >&2
+        echo "  rerun 'tools/certs.sh --force' to re-mint it" >&2
+        exit 1
+    fi
+}
+
+warn_expiry() {
+    for leaf in hub board; do
+        if ! "$OPENSSL" x509 -checkend 2592000 -noout -in "$CERT_DIR/$leaf.crt" >/dev/null 2>&1; then
+            echo "warning: $leaf.crt expires within 30 days ($("$OPENSSL" x509 -noout -enddate -in "$CERT_DIR/$leaf.crt" | sed 's/^notAfter=//'))" >&2
+            echo "  rerun 'tools/certs.sh --force' to re-mint the set" >&2
+        fi
+    done
+}
+
+check_requested_addresses() {
+    expected_hub="DNS:$HUB_HOST,IPAddress:$HUB_IP"
+    expected_board="DNS:$BOARD_HOST,IPAddress:$BOARD_IP"
+    actual_hub=$(san "$CERT_DIR/hub.crt" | tr -d ' ')
+    actual_board=$(san "$CERT_DIR/board.crt" | tr -d ' ')
+
+    if { [ "$hub_host_given" = 1 ] || [ "$hub_ip_given" = 1 ]; } &&
+        [ "$actual_hub" != "$expected_hub" ]; then
+        echo "certs.sh: the existing hub certificate does not cover $HUB_HOST / $HUB_IP" >&2
+        echo "  rerun 'tools/certs.sh --force' to mint it for the new address" >&2
+        exit 1
+    fi
+    if { [ "$board_host_given" = 1 ] || [ "$board_ip_given" = 1 ]; } &&
+        [ "$actual_board" != "$expected_board" ]; then
+        echo "certs.sh: the existing board certificate does not cover $BOARD_HOST / $BOARD_IP" >&2
+        echo "  rerun 'tools/certs.sh --force' to mint it for the new address" >&2
+        exit 1
+    fi
+}
+
 if [ "$mode" = create ] && [ "$complete" = 1 ]; then
+    verify_existing
+    check_requested_addresses
     echo "using existing certificates in $CERT_DIR (--force re-mints)"
+    warn_expiry
     install_firmware "$CERT_DIR"
     summary
     exit 0

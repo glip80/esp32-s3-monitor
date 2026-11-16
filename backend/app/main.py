@@ -1,8 +1,19 @@
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
 
-from .auth import require_token
+from .auth import UnauthorizedError, require_token
 
-app = FastAPI(title="panel-hub", docs_url=None, redoc_url=None)
+app = FastAPI(
+    title="panel-hub",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
+
+UNAUTHORIZED_BODY = {
+    "ok": False,
+    "error": {"code": "unauthorized", "message": "invalid token"},
+}
 
 # TODO(Task 3): delete this static snapshot once the state assembler lands. It
 # exists only so the panels have a schema-valid document to poll meanwhile.
@@ -34,6 +45,17 @@ _STATE_EXAMPLE = {
     "cameras": {"valid": False, "online": False, "age_s": None, "items": []},
     "notices": [],
 }
+
+
+@app.exception_handler(UnauthorizedError)
+async def unauthorized(request: Request, exc: UnauthorizedError) -> JSONResponse:
+    """Answer with the contract envelope, not FastAPI's {"detail": ...} wrapper."""
+
+    return JSONResponse(
+        status_code=401,
+        content=UNAUTHORIZED_BODY,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 @app.get("/healthz")

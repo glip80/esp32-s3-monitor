@@ -46,9 +46,13 @@ fi
 
 echo "HTTPS: $(https)"
 
-if curl --fail --silent --max-time 2 --output /dev/null http://127.0.0.1:8097/healthz; then
-  echo "plain HTTP unexpectedly succeeded" >&2
-  exit 1
+# The TLS listener must not answer plain HTTP at all: any status, even 4xx/5xx,
+# would mean the port spoke HTTP.
+plain_status=$(curl --silent --max-time 2 --output /dev/null \
+    --write-out '%{http_code}' http://127.0.0.1:8097/healthz || true)
+if [ -n "$plain_status" ] && [ "$plain_status" != "000" ]; then
+    echo "plain HTTP unexpectedly answered with $plain_status" >&2
+    exit 1
 fi
 
 echo "TLS smoke passed: HTTPS served, plain HTTP refused"

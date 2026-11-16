@@ -33,10 +33,14 @@ class Settings(BaseSettings):
 
     @field_validator("backend_token")
     @classmethod
-    def _backend_token_must_not_be_blank(cls, value: str) -> str:
+    def _backend_token_must_be_plain_ascii(cls, value: str) -> str:
         token = value.strip()
         if not token:
             raise ValueError("BACKEND_TOKEN must be a non-empty token")
+        if not token.isascii():
+            raise ValueError("BACKEND_TOKEN must be ASCII")
+        if any(character.isspace() for character in token):
+            raise ValueError("BACKEND_TOKEN must not contain whitespace")
         return token
 
 

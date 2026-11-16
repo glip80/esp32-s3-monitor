@@ -27,7 +27,7 @@ help:
 	@echo "make version        print the firmware version from CMakeLists.txt"
 	@echo "make size           component size report"
 	@echo "make certs          mint the local CA, hub leaf and board leaf (backend/certs)"
-	@echo "make certs HUB_IP=... override the hub's address for the certificate"
+	@echo "make certs HUB_IP=... change an address; needs --force once a set exists"
 	@echo "make certs-dev      mint a 30-day set in backend/certs-dev, never trusted by the firmware"
 	@echo "make sim            run the UI on the host, no flash, no board"
 	@echo "make sim-shot       render one deterministic frame to sim/build/sim-shot.ppm"
