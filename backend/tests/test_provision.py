@@ -76,6 +76,9 @@ def test_env_is_600_tokens_survive_and_no_value_is_printed(
     out = tmp_path / ".env"
 
     assert _run(secrets, monkeypatch, out) == 0
+    assert "Rewritten on every run; edits are overwritten." in out.read_text(
+        encoding="utf-8"
+    )
     first = provision.parse_env_file(out)
     mode = stat.S_IMODE(out.stat().st_mode)
     assert mode == 0o600, oct(mode)
@@ -105,17 +108,28 @@ def test_env_is_600_tokens_survive_and_no_value_is_printed(
         assert value not in printed
 
 
-@pytest.mark.parametrize("value", ["a'b", "a#b", "a$b", 'a"b', "plain", ""])
+@pytest.mark.parametrize(
+    "value",
+    ["a'b", "a#b", "a$b", 'a"b', "plain", "", "a\\b", 'a"b$c'],
+)
 def test_dotenv_value_round_trips(tmp_path, value):
     path = tmp_path / "round-trip.env"
     path.write_text("KEY=%s\n" % provision.dotenv_value(value), encoding="utf-8")
     assert provision.parse_env_file(path)["KEY"] == value
 
 
-@pytest.mark.parametrize("value", ["a'\"b", "a\\b"])
-def test_dotenv_value_refuses_ambiguous_values(value):
+@pytest.mark.parametrize(
+    "value, reason",
+    [
+        ('a\'"b', "both a single and a double quote"),
+        ("a'b\\c", "single quote and a backslash"),
+        ("a'b$c", "single quote and a dollar sign"),
+    ],
+)
+def test_dotenv_value_refuses_and_names_the_character(value, reason):
     with pytest.raises(provision.DotenvValueError) as caught:
         provision.dotenv_value(value)
+    assert reason in str(caught.value)
     assert value not in str(caught.value)
 
 

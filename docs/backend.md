@@ -306,7 +306,10 @@ Values may come from the process environment, the 0600 secrets file
 that file rotates both and requires reflashing the panel's token.
 
 `make backend-provision` never prints a value: it prints the key, whether it is
-set, and a character count.
+set, and a character count. A value that cannot be represented unambiguously in
+a dotenv file — a single quote combined with a double quote, a backslash or a
+dollar sign, or any newline — makes provisioning exit 2 without writing; the
+message names the character, never the value.
 
 ## Failure modes
 

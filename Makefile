@@ -19,7 +19,7 @@ help:
 	@echo "make flash PORT=... pin a specific port, e.g. /dev/cu.wchusbserial1420"
 	@echo "make monitor        serial console, Ctrl+] to quit"
 	@echo "make flash-monitor  flash then open the console"
-	@echo "make provision      copy Wi-Fi/HA/camera/oMLX credentials from the env into sdkconfig"
+	@echo "make provision      write firmware sdkconfig and backend/.env from the env"
 	@echo "make ports          list serial ports with their USB IDs"
 	@echo "make macmon-install install the Mac metrics agent (login item, no sudo)"
 	@echo "make macmon-status  is the agent up, and on which URL"
