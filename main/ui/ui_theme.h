@@ -34,7 +34,7 @@
 #define UI_HEADER_Y   24
 #define UI_HEADER_CY  40 /*!< vertical centre of the header band            */
 #define UI_TAB_Y      64
-#define UI_TAB_W      124
+#define UI_TAB_W      106 /* five tabs + the hint must fit 752 px */
 #define UI_TAB_H      26
 #define UI_GRID_Y     108
 #define UI_GAP        16

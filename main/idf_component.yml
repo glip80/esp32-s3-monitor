@@ -3,8 +3,9 @@ dependencies:
     version: ">=5.5.5"
 
   lvgl/lvgl:
-    # 9.6 restores lv_obj_set_hidden/_clickable/_scrollable as deprecated
-    # wrappers; the UI in main/ui is written against them (README says 9.6).
+    # Pinned: "^9" resolves to 9.5 on a fresh tree, and 9.5 dropped the v8
+    # aliases (lv_obj_set_hidden/_clickable/_scrollable) the UI is written
+    # against. "~9.6" takes 9.6.x patches and cannot slip to 9.7.
     version: "~9.6"
     public: true
 

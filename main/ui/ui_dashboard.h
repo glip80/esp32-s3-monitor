@@ -14,6 +14,14 @@ extern "C" {
  */
 esp_err_t ui_dashboard_create(void);
 
+/**
+ * @brief Switch to a tab by index (0 dashboard, 1 devices, 2 AI).
+ *
+ * Exported for the host simulator, which needs to render a specific tab without
+ * a finger, and for the selftest path on the board.
+ */
+void ui_dashboard_set_tab(int index);
+
 #ifdef __cplusplus
 }
 #endif

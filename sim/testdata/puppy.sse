@@ -1,0 +1,16 @@
+data: {"id":"chatcmpl-6d7da73e","object":"chat.completion.chunk","created":1794771194,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-6d7da73e","object":"chat.completion.chunk","created":1794771194,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"role":"assistant"}}]}
+
+data: {"id":"chatcmpl-6d7da73e","object":"chat.completion.chunk","created":1794771194,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":"["}}]}
+
+data: {"id":"chatcmpl-6d7da73e","object":"chat.completion.chunk","created":1794771195,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":"happy] That is wonderful news! I"}}]}
+
+data: {"id":"chatcmpl-6d7da73e","object":"chat.completion.chunk","created":1794771195,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":" hope you and your new furry friend have"}}]}
+
+data: {"id":"chatcmpl-6d7da73e","object":"chat.completion.chunk","created":1794771195,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":" a great time together."}}]}
+
+data: {"id":"chatcmpl-6d7da73e","object":"chat.completion.chunk","created":1794771195,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

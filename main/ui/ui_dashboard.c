@@ -15,6 +15,7 @@
 #include "lvgl.h"
 #include "metrics.h"
 #include "monitor_version.h"
+#include "ui_ai.h"
 #include "ui_cameras.h"
 #include "ui_devices.h"
 #include "ui_icons.h"
@@ -28,7 +29,8 @@ static const char *TAG = "ui";
 #define TAB_DEVICES   1
 #define TAB_CAMERAS   2
 #define TAB_MAC       3
-#define TAB_COUNT     4
+#define TAB_AI        4
+#define TAB_COUNT     5
 #define TITLE_W       300
 
 typedef struct {
@@ -53,6 +55,7 @@ static lv_obj_t *s_tab_label[TAB_COUNT];
 static lv_obj_t *s_page[TAB_COUNT];
 static bool s_devices_tab;
 static bool s_cameras_tab;
+static bool s_ai_tab;
 
 /* Detail view */
 static lv_obj_t *s_detail;
@@ -408,6 +411,7 @@ static void set_tab(int index)
     s_tab_index = index;
     s_devices_tab = (index == TAB_DEVICES);
     s_cameras_tab = (index == TAB_CAMERAS);
+    s_ai_tab = (index == TAB_AI);
     const bool mac = (index == TAB_MAC);
 
     for (int i = 0; i < TAB_COUNT; i++) {
@@ -435,6 +439,9 @@ static void set_tab(int index)
         }
     }
     ui_mac_set_visible(mac);
+    /* The AI page keeps its renderer idle unless it is the visible tab; the Mac
+       view covers everything, so it counts as hidden too. */
+    ui_ai_set_visible(!mac && s_ai_tab);
 
     if (mac) {
         close_detail();
@@ -447,6 +454,8 @@ static void set_tab(int index)
         ui_devices_status(hint, sizeof(hint));
     } else if (s_cameras_tab) {
         ui_cameras_status(hint, sizeof(hint));
+    } else if (s_ai_tab) {
+        ui_ai_status(hint, sizeof(hint));
     } else {
         snprintf(hint, sizeof(hint), "TAP A CARD FOR DETAIL");
     }
@@ -466,7 +475,7 @@ static void on_tab_clicked(lv_event_t *e)
 
 static void build_tabs(lv_obj_t *scr)
 {
-    static const char *text[TAB_COUNT] = {"DASHBOARD", "DEVICES", "CAMERAS", "MAC"};
+    static const char *text[TAB_COUNT] = {"DASHBOARD", "DEVICES", "CAMERAS", "MAC", "AI"};
 
     for (int i = 0; i < TAB_COUNT; i++) {
         s_tab[i] = lv_button_create(scr);
@@ -610,6 +619,14 @@ static void on_refresh_timer(lv_timer_t *t)
         if (current == NULL || strcmp(current, hint) != 0) {
             lv_label_set_text(s_hint, hint);
         }
+    } else if (s_ai_tab) {
+        ui_ai_refresh();
+        char hint[64];
+        ui_ai_status(hint, sizeof(hint));
+        const char *current = lv_label_get_text(s_hint);
+        if (current == NULL || strcmp(current, hint) != 0) {
+            lv_label_set_text(s_hint, hint);
+        }
     } else {
         ui_weather_refresh();
     }
@@ -683,6 +700,7 @@ static void build_screen(void)
 
     s_page[TAB_DEVICES] = ui_devices_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
     s_page[TAB_CAMERAS] = ui_cameras_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
+    s_page[TAB_AI] = ui_ai_create(scr, UI_MARGIN, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
 
     build_footer(s_chrome);
 
@@ -706,6 +724,13 @@ static void selftest_click(lv_timer_t *t)
     }
 }
 #endif
+
+void ui_dashboard_set_tab(int index)
+{
+    if (index >= 0 && index < TAB_COUNT) {
+        set_tab(index);
+    }
+}
 
 esp_err_t ui_dashboard_create(void)
 {

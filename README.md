@@ -14,14 +14,15 @@ LVGL 9.
 
 ## What it does
 
-- Four tabs on the 800×480 panel. **Dashboard** carries six live cards — SoC
+- Five tabs on the 800×480 panel. **Dashboard** carries six live cards — SoC
   temperature, free internal heap, free PSRAM, Wi-Fi RSSI, uptime and the
   Herzliya weather. **Devices** is a grid of square tiles, one per Home
   Assistant device: the active half is lit, idle entities are dimmed and
   offline ones are greyed with `NO DATA`. **Cameras** is a 2×2 wall of stills
   from the cam-dashboard service, refreshed every 15 s with a `LIVE`, `REC` or
   `OFFLINE` badge per tile. **Mac** is a btop-style view of the machine next to
-  the board.
+  the board. **AI** is a chat with a local oMLX server beside a HUD orb that
+  takes the emotion of the reply — see [AI chat](#ai-chat).
 - Each tile is a button with the glyph for its kind and the action that flips
   its state: `TURN OFF` / `TURN ON`, `LOCK` / `UNLOCK`, `PAUSE` / `PLAY`, and
   for a cover three square buttons — open, stop, close. A door or motion
@@ -267,6 +268,29 @@ PSRAM.
 The token is a bearer credential for the whole instance: it belongs in
 `sdkconfig` (gitignored), never in `sdkconfig.defaults` or a shared copy.
 
+## AI chat
+
+The **AI** tab talks to a local [oMLX](https://omlx.ai) server and puts an animated orb
+next to the answer. Typing goes through an on-screen keyboard (the `ASK SOMETHING...`
+field opens a sheet); three chips are shortcuts. The reply streams in, and its leading
+`[emotion]` tag recolours the orb — cyan for neutral/curious, green happy, blue sad, red
+angry, amber surprised, violet sleepy — while `THINKING 7S` counts the wait of a cold
+model load.
+
+- **Transport:** `POST <url>/v1/chat/completions`, `stream: true`,
+  `chat_template_kwargs.enable_thinking = false` (without it Qwen spends the whole budget
+  on reasoning and `delta.content` stays empty). Plain HTTP with a bearer key, LAN only.
+- **Orb:** three segmented `lv_arc` rings plus one sweeping arc, a sphere scaled by the
+  audio level and an 18-band equalizer (`lv_chart`). Sixteen objects, no canvas, no image
+  assets. The bars are driven by a deterministic spectrum in this version; the 512-point
+  FFT in `bsp/audio_spectrum.c` is wired up with the voice work, when there is real PCM to
+  feed it.
+- **Defaults:** `http://192.168.68.104:8088` (oMLX listens on 8088, not 8000) and
+  `Qwen3.6-35B-A3B-OptiQ-4bit`. The key is `~/.omlx/lan_api_key.txt`; empty URL or key
+  leaves the tab saying `OFFLINE - NO oMLX`.
+- Full protocol, memory budget and limits: [`docs/ai-chat.md`](docs/ai-chat.md).
+
+![AI tab](docs/ai-chat.png)
 ## Cameras
 
 The cameras tab is a wall of four 368×154 tiles, filled from the
@@ -367,6 +391,14 @@ make menuconfig     # Monitor dashboard ->
   and one level deep, so `{"host":{"cpu":12.3}}` works with key `cpu`).
 - `MONITOR_REMOTE_PERIOD_S` — poll interval, default 5 s.
 - `MONITOR_HA_URL` / `MONITOR_HA_TOKEN` / `MONITOR_HA_PERIOD_S` — the devices
+  tab; empty URL or token leaves it showing "Home Assistant offline".
+- `MONITOR_AI_URL` / `MONITOR_AI_KEY` / `MONITOR_AI_MODEL` — the AI tab's oMLX
+  server, its bearer key and the model id. Empty URL or key leaves the tab
+  offline; the key belongs in `sdkconfig`, never in `sdkconfig.defaults`.
+- `MONITOR_AI_PERSONA` / `MONITOR_AI_MAX_TOKENS` / `MONITOR_AI_TIMEOUT_S` — the
+  one-phrase persona, the reply budget (120 tokens) and the socket timeout (60 s,
+  because a cold model load takes 13–18 s before the first header).
+
   tab; an empty URL or token leaves it showing `HOME ASSISTANT OFFLINE`.
 - `MONITOR_MACMON_URL` — the `macmon.py` endpoint for the MAC tab, empty means
   the tab stays empty.
@@ -403,6 +435,8 @@ main/
 │   ├── weather.[ch]       Open-Meteo poller for the weather card
 │   ├── weather_text.c     WMO code -> label text, shared with the simulator
 │   ├── ha_client.[ch]     Home Assistant states + service calls
+│   ├── ai_sse.[ch]        SSE + [emotion] parser (pure C, host-tested)
+│   ├── ai_chat.[ch]       oMLX request task, stream, view store
 │   ├── cam_client.[ch]    cam-dashboard overview + JPEG stills
 │   ├── http_service.[ch]  dashboard page, /api/metrics, OTA upload
 │   └── mac_poll.[ch]      JSON poller for the MAC tab
@@ -412,6 +446,9 @@ main/
     ├── ui_dashboard.[ch]  header, tabs, cards, detail chart
     ├── ui_weather.[ch]    weather card and its 24 h detail
     ├── ui_devices.[ch]    active-device tiles and their actions
+    ├── ui_ai.[ch]         AI tab: transcript, chips, keyboard sheet
+    ├── ui_visual.[ch]     the renderer interface the page talks to
+    ├── ui_orb.c           HUD orb: rings, sphere, 18-band equalizer
     ├── ui_cameras.[ch]    2x2 camera wall with LIVE/REC/OFFLINE badges
     ├── lv_mem_psram.c     LVGL allocator backed by PSRAM
     └── ui_mac.[ch]        btop-style Mac view, drawn with draw primitives
@@ -447,6 +484,11 @@ snapshot inside its own timer callback.
   also keep `CONFIG_SPIRAM_XIP_FROM_PSRAM`. Dropping OCT_FLASH brings back the
   "qio mode is selected, will automatically switch" warning and a mode switch at
   every boot.
+- **LVGL is pinned to 9.6.0.** It used to ask for `^9`, which resolves to the newest 9.x
+  on a fresh worktree; 9.5 dropped the v8 aliases (`lv_obj_set_clickable`,
+  `lv_obj_set_scrollable`, `lv_obj_set_hidden`) that `ui_dashboard.c` and friends use, and
+  the build died. `idf_component.yml` now pins the version, so a clean checkout does not
+  depend on the gitignored `dependencies.lock`.
 - **32 MB flash, 4 MB partition.** `CONFIG_ESPTOOLPY_FLASHSIZE_32MB` matches the
   chip; `partitions.csv` still allocates only the first 4 MB, so ~28 MB is unused
   until the OTA layout is decided.

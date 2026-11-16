@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "bsp_display.h"
+#include "cJSON.h"
 #include "cam_client.h"
 #include "diag.h"
 #include "esp_app_desc.h"
@@ -17,6 +18,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "ha_client.h"
+#include "ai_chat.h"
 #include "http_service.h"
 #include "mac_poll.h"
 #include "mac_stats.h"
@@ -40,6 +42,31 @@ static void log_heap(const char *step)
 }
 
 #define FIRST_FRAME_DELAY_MS 150
+
+/* ------------------------------------------------------------------------- */
+/* JSON allocator                                                             */
+/* ------------------------------------------------------------------------- */
+static void *json_alloc(size_t size)
+{
+    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+}
+
+static void json_free(void *ptr)
+{
+    heap_caps_free(ptr);
+}
+
+/* The cJSON hooks are process-global and every component that parses JSON here
+   wants its tree in PSRAM. Installing them once, before the first of those
+   components starts, removes the ordering hazard: weather, the remote poll,
+   Home Assistant and the AI tab all start in this function, and the one that
+   happens to install last would otherwise switch the allocator under a task
+   that is already mid-parse. */
+static void json_psram_init(void)
+{
+    cJSON_Hooks hooks = {.malloc_fn = json_alloc, .free_fn = json_free};
+    cJSON_InitHooks(&hooks);
+}
 
 /* Which slot this image came from, and the version baked into it: the two facts
    needed to tell a fresh OTA boot from the one before it. */
@@ -98,6 +125,9 @@ void app_main(void)
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+
+    /* Before any parser: see json_psram_init(). */
+    json_psram_init();
 
     /* Sampler first, so the first paint already has numbers. */
     ESP_ERROR_CHECK(monitor_metrics_start());
@@ -177,6 +207,15 @@ void app_main(void)
             ESP_LOGW(TAG, "camera feed off: %s", esp_err_to_name(cam_err));
         }
     }
+
+    /* The AI tab last: it needs the link the block above brought up, and its
+       view store is PSRAM so it cannot starve internal RAM. No URL or key is a
+       valid configuration, not an error. */
+    const esp_err_t ai_err = ai_chat_start();
+    if (ai_err != ESP_OK && ai_err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "AI chat off: %s", esp_err_to_name(ai_err));
+    }
+    log_heap("after ai");
 
     /* A freshly updated image boots as PENDING_VERIFY and has to be confirmed,
        or the bootloader rolls it back on the next reset. Reaching the steady
