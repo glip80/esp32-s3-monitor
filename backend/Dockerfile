@@ -39,4 +39,6 @@ USER panel
 
 EXPOSE 8097
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8097"]
+# TLS is mandatory: the panels present BACKEND_TOKEN, and the hub's leaf comes
+# from `make certs` (mounted read-only at /certs by compose).
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8097", "--ssl-keyfile", "/certs/hub.key", "--ssl-certfile", "/certs/hub.crt"]

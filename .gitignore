@@ -9,4 +9,6 @@ dependencies.lock
 .DS_Store
 sim/build/
 *.ppm
+backend/certs/
+main/net/certs/
 __pycache__/

@@ -10,7 +10,7 @@ PORT     ?=
 IDF      = source $(ACTIVATE) >/dev/null 2>&1 && idf.py -B build $(if $(PORT),-p $(PORT),)
 
 .PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports version sim sim-shot sim-check \
-        provision macmon-install macmon-status macmon-uninstall macmon-ip
+        provision certs certs-dev macmon-install macmon-status macmon-uninstall macmon-ip
 
 help:
 	@echo "make build          configure and compile"
@@ -26,6 +26,9 @@ help:
 	@echo "make menuconfig     configure Wi-Fi, Home Assistant and the dashboard name"
 	@echo "make version        print the firmware version from CMakeLists.txt"
 	@echo "make size           component size report"
+	@echo "make certs          mint the local CA, hub leaf and board leaf (backend/certs)"
+	@echo "make certs HUB_IP=... override the hub's address for the certificate"
+	@echo "make certs-dev      re-mint that set with 30-day validity, for throwaway local work"
 	@echo "make sim            run the UI on the host, no flash, no board"
 	@echo "make sim-shot       render one deterministic frame to sim/build/sim-shot.ppm"
 	@echo "make sim-check      assert the simulator still renders and taps"
@@ -81,6 +84,17 @@ macmon-uninstall:
 
 macmon-ip:
 	@tools/macmon/install.sh ip
+
+# ---------------------------------------------------------------------------
+# Hub TLS: one local CA, a leaf for the hub and a leaf for the board. The board
+# copies under main/net/certs/ are what the firmware bundles. Both directories
+# are git-ignored; override the addresses with HUB_HOST/HUB_IP/BOARD_HOST/BOARD_IP.
+# ---------------------------------------------------------------------------
+certs:
+	@tools/certs.sh
+
+certs-dev:
+	@tools/certs.sh --dev
 
 version:
 	@awk -F'"' '/^set\(PROJECT_VER/ {print $$2}' CMakeLists.txt

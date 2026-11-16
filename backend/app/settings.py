@@ -1,6 +1,6 @@
 """Application settings, read once from the environment and an optional .env."""
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -30,6 +30,14 @@ class Settings(BaseSettings):
     weather_label: str = "HERZLIYA"
     weather_tz: str = "Asia/Jerusalem"
     monitor_tz: str = "Asia/Jerusalem"
+
+    @field_validator("backend_token")
+    @classmethod
+    def _backend_token_must_not_be_blank(cls, value: str) -> str:
+        token = value.strip()
+        if not token:
+            raise ValueError("BACKEND_TOKEN must be a non-empty token")
+        return token
 
 
 settings = Settings()
