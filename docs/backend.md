@@ -21,6 +21,12 @@ ESP32-S3 panel ── HTTPS 8097 (BACKEND_TOKEN) ──┐
 panel-hub ── HTTPS 443 (PANEL_TOKEN, local CA) ── board /api/metrics, /update
 ```
 
+The board half of that diagram arrives with the companion firmware plan. This
+branch's firmware still serves plain HTTP on `CONFIG_MONITOR_HTTP_PORT`, has no
+`MONITOR_PANEL_TOKEN`, and does not read `main/net/certs/`; until that plan
+lands, the hub's board poll and OTA report offline and `PANEL_BASE_URL` /
+`CA_CERTFILE` are not usable.
+
 The hub is stateless apart from process caches and one SQLite file
 (`/data/ai.sqlite3`, the eight-turn chat transcript). A restart is always safe:
 `boot_id` changes, the caches start empty, and each source fills its section on
@@ -166,14 +172,14 @@ CA, and no certificate is committed.
 
 | File | Mode | Purpose |
 |---|---|---|
-| `backend/certs/ca.crt` | 644 | Public trust anchor; mounted into the hub and bundled into the firmware. |
+| `backend/certs/ca.crt` | 644 | Public trust anchor; mounted into the hub. The companion firmware plan copies it into the board build. |
 | `backend/certs/ca.key` | 600 | CA private key. **Never mounted into the container.** |
 | `backend/certs/hub.crt` | 644 | Hub leaf, mounted at `/certs/hub.crt`. |
 | `backend/certs/hub.key` | 600 | Hub key, mounted at `/certs/hub.key`. |
-| `backend/certs/board.crt` | 644 | Board leaf, copied into the firmware bundle. |
-| `backend/certs/board.key` | 600 | Board key, copied into the firmware bundle. |
-| `main/net/certs/ca.crt` | 644 | What the firmware bundles and trusts. |
-| `main/net/certs/board.crt`, `board.key` | 644 / 600 | Board identity compiled into the board build. |
+| `backend/certs/board.crt` | 644 | Board leaf, copied into the firmware bundle by the companion plan. |
+| `backend/certs/board.key` | 600 | Board key, copied into the firmware bundle by the companion plan. |
+| `main/net/certs/ca.crt` | 644 | Generated for the companion firmware plan; this branch does not read it. |
+| `main/net/certs/board.crt`, `board.key` | 644 / 600 | Board identity for the companion firmware plan. |
 
 Defaults:
 
@@ -217,11 +223,13 @@ curl --cacert backend/certs/ca.crt https://ap-mini.local:8097/healthz
 ```
 
 A browser needs the CA imported into the macOS login keychain (or the browser's
-own store) and marked trusted for SSL. The panel does not need this: it bundles
-`main/net/certs/ca.crt` at build time and pins the local CA.
+own store) and marked trusted for SSL. When the companion firmware plan lands,
+the panel bundles `main/net/certs/ca.crt` at build time and pins the local CA;
+this branch's firmware does not read that directory.
 
 The hub reaches the board at `PANEL_BASE_URL=https://192.168.68.123`, the IP SAN,
-because Docker Desktop's resolver does not reliably answer `esp32-panel.local`.
+because Docker Desktop's resolver does not reliably answer `esp32-panel.local`,
+once the companion firmware plan gives the board an HTTPS server.
 `esptool`/mDNS names are for humans; the hub uses the reserved address.
 
 ### Rotation
@@ -234,9 +242,11 @@ not a rolling one:
 2. `make certs ARGS=--force` (or `tools/certs.sh --force`). It rewrites
    `backend/certs/` and `main/net/certs/`.
 3. `make backend-up` (rebuild/restart) so uvicorn loads the new hub leaf.
-4. Rebuild and reflash the firmware so it bundles the new `main/net/certs/`
-   files. A board still serving its old leaf is no longer trusted by the hub,
-   and a board still bundling the old CA no longer trusts the hub's leaf.
+4. Once the companion firmware plan lands, rebuild and reflash the firmware so
+   it bundles the new `main/net/certs/` files. A board still serving its old leaf
+   is no longer trusted by the hub, and a board still bundling the old CA no
+   longer trusts the hub's leaf. (There is no board HTTPS server to rotate on
+   this branch.)
 5. Import the new `backend/certs/ca.crt` into the browser/macOS trust store and
    remove the old anchor.
 6. Verify: `curl --cacert backend/certs/ca.crt https://ap-mini.local:8097/healthz`
@@ -269,14 +279,14 @@ committed template.
 | `MACMON_URL` | `http://host.docker.internal:9100/metrics.json` | macmon endpoint; empty disables the Mac poll. |
 | `AI_URL` | empty | oMLX base URL; empty disables the AI relay. |
 | `AI_KEY` | oMLX key file | oMLX bearer key. **Secret.** |
-| `AI_MODEL` | `Qwen3.6-35B-A3B-OptiQ-4bit` | Model id sent to oMLX. |
-| `AI_DB_PATH` | `/data/ai.sqlite3` | Chat transcript inside the `panel-data` volume. |
+| `AI_MODEL` | `Qwen3.6-35B-A3B-OptiQ-4bit` | Model id sent to oMLX. Provisioner default, not a value copied from the secrets file. |
+| `AI_DB_PATH` | `/data/ai.sqlite3` | Chat transcript inside the `panel-data` volume. Compose-pinned. |
 | `AI_PERSONA` | `Pixl, the face on a 7-inch home instrument panel` | One phrase; the hub wraps it in the panel's prompt. |
 | `AI_MAX_TOKENS` | `120` | Reply budget. |
 | `AI_TEMPERATURE` | `0.7` | Sampling temperature. |
 | `PANEL_BASE_URL` | `https://192.168.68.123` | Board HTTPS base URL. Must be `https://`. |
-| `PANEL_TOKEN` | generated | Board's shared token, sent as `X-Panel-Token`. **Secret.** |
-| `CA_CERTFILE` | `/certs/ca.crt` | CA bundle used to verify the board. |
+| `PANEL_TOKEN` | generated | Board's shared token, sent as `X-Panel-Token` once the firmware plan lands. **Secret.** |
+| `CA_CERTFILE` | `/certs/ca.crt` | CA bundle used to verify the board. Compose-pinned. |
 | `HUB_HOST` / `HUB_IP` | `ap-mini.local` / `192.168.68.101` | Hub SANs read by `make certs`. |
 | `BOARD_HOST` / `BOARD_IP` | `esp32-panel.local` / `192.168.68.123` | Board SANs read by `make certs`. |
 | `WEATHER_ENABLED` | `true` | Set `false` to stop all Open-Meteo egress. |
@@ -284,6 +294,10 @@ committed template.
 | `WEATHER_LABEL` | `HERZLIYA` | Label on the weather card. |
 | `WEATHER_TZ` | `Asia/Jerusalem` | Timezone for the 24 hourly values. |
 | `MONITOR_TZ` | `Asia/Jerusalem` | Clock timezone. |
+
+`AI_DB_PATH` and `CA_CERTFILE` are also set in compose's `environment:` block,
+which wins over `.env`; they are container paths, not secrets. `AI_MODEL` comes
+from the provisioner default unless `ESP32_AI_MODEL`/`AI_MODEL` is set.
 
 Values may come from the process environment, the 0600 secrets file
 `~/.config/esp32-s3-monitor/secrets.env`, the oMLX key file, an existing
@@ -295,6 +309,10 @@ that file rotates both and requires reflashing the panel's token.
 set, and a character count.
 
 ## Failure modes
+
+Until the companion firmware plan lands, the board rows below are expected:
+there is no HTTPS server or `PANEL_TOKEN` on the board yet, so the hub reports
+it offline and `POST /api/v1/device/ota` cannot reach it.
 
 | Failure | What the panel sees | What to check |
 |---|---|---|
@@ -335,13 +353,17 @@ where `ap-mini.local` does not resolve to the hub; it does not change the
 certificate that is checked.
 
 Flash the board with `main/net/certs/` in the build and configure its HTTPS
-server with `board.crt`/`board.key` and `PANEL_TOKEN`.
+server with `board.crt`/`board.key` and `PANEL_TOKEN` **once the companion
+firmware plan lands**. Until then this branch's firmware is plain HTTP, has no
+`MONITOR_PANEL_TOKEN`, and does not read `main/net/certs/`, so the hub's board
+poll/OTA report offline and `PANEL_BASE_URL`/`CA_CERTFILE` are not usable.
 
 ### Daily checks
 
 ```sh
-make backend-state         # container status and health
-make backend-logs          # follow, last 100 lines
+make backend-state                    # container status and health
+make backend-logs                     # follow, last 100 lines
+make backend-provision ARGS=--check   # report only: key names, never values
 ```
 
 An authenticated state read (the token is read from the file, not echoed):
@@ -434,10 +456,10 @@ real service. `backend/tests/test_smoke.py` boots the whole app and checks the
 two documents the panel polls. `backend/tests/test_contract.py` validates the
 committed examples against the JSON schemas and parses them into the models.
 
-`.github/workflows/ci.yml` runs the pytest suite, an explicit contract job and
-`docker compose config` on Ubuntu. It installs no ESP-IDF, mints no
-certificates, needs no board and does not run the simulator. The firmware plan
-adds its pure-C parser job to the same workflow.
+`.github/workflows/ci.yml` runs the pytest suite with the contract file excluded,
+then an explicit contract step, then `docker compose config`, on Ubuntu. It
+installs no ESP-IDF, mints no certificates, needs no board and does not run the
+simulator. The firmware plan adds its pure-C parser job to the same workflow.
 
 A manual TLS check (needs `make certs`, but no board or upstream):
 

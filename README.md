@@ -110,11 +110,15 @@ curl --cacert backend/certs/ca.crt https://ap-mini.local:8097/healthz
 ```
 
 - The hub is HTTPS only. Import `backend/certs/ca.crt` into the Mac/browser
-  trust store (or pass `--cacert` to `curl`); the firmware bundles its own copy
-  from `main/net/certs/ca.crt` at build time.
+  trust store (or pass `--cacert` to `curl`); the firmware **will** bundle its
+  own copy from `main/net/certs/ca.crt`, added by the companion firmware plan.
 - The board's HTTPS URL is `https://192.168.68.123` (the certificate's IP SAN),
   set as `PANEL_BASE_URL`; `esp32-panel.local` is for browsers, not the
   container's resolver.
+- The board's HTTPS server, `PANEL_TOKEN`/`X-Panel-Token` and the
+  `main/net/certs/` bundle arrive with the companion firmware plan. Until it
+  lands, this branch's firmware is plain HTTP and the board poll/OTA report
+  offline, so `PANEL_BASE_URL`/`CA_CERTFILE` are not usable.
 - `backend/.env` is git-ignored and mode 600. `BACKEND_TOKEN` and `PANEL_TOKEN`
   are generated once and reused; `HASS_TOKEN`, the camera credentials and the
   oMLX key are copied from the existing secrets file.

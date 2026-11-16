@@ -9,10 +9,11 @@ normally sourced from `~/.config/esp32-s3-monitor/secrets.env` by `~/.zshrc` --
 onto the matching `CONFIG_MONITOR_*` symbols.
 
 The same run also renders the hub's `backend/.env`, which the compose stack
-reads.  It reuses `HASS_TOKEN`, the camera and oMLX settings, and keeps any
-token it generated before; `BACKEND_TOKEN` and `PANEL_TOKEN` are generated when
-no source supplies one.  `make backend-provision` writes only that file and does
-not need a configured firmware build.
+reads.  It is rewritten on every run, reusing any token it generated before.
+It reuses `HASS_TOKEN`, the camera and oMLX settings; `BACKEND_TOKEN` and
+`PANEL_TOKEN` are generated when no source supplies one.  `make
+backend-provision` writes only that file and does not need a configured
+firmware build.
 
 Sources, in order: the process environment, the secrets file, the 0600 oMLX key
 file (`~/.omlx/lan_api_key.txt`) for `AI_KEY`, an existing `backend/.env`, and
@@ -62,7 +63,8 @@ MAPPING = (
 
 LINE = re.compile(r"^(CONFIG_%s)=(.*)$")
 
-# backend/.env keys: (output key, label, source names, default, generator, file).
+# backend/.env keys: (output key, label, source names, default, generator,
+# fallback).  The only fallback is the "omlx" key-file sentinel.
 # The output key is also the last source name, so a backend setting already in
 # the environment behaves exactly as pydantic-settings would read it.
 BACKEND_MAPPING = (
@@ -78,7 +80,7 @@ BACKEND_MAPPING = (
     ("MACMON_URL", "Mac metrics endpoint",
      ("MACMON_URL",), "http://host.docker.internal:9100/metrics.json", None, None),
     ("AI_URL", "oMLX URL", ("ESP32_AI_URL", "AI_URL"), "", None, None),
-    ("AI_KEY", "oMLX key", ("ESP32_AI_KEY", "AI_KEY"), "", None, OMLX_KEY),
+    ("AI_KEY", "oMLX key", ("ESP32_AI_KEY", "AI_KEY"), "", None, "omlx"),
     ("AI_MODEL", "oMLX model", ("ESP32_AI_MODEL", "AI_MODEL"),
      DEFAULT_AI_MODEL, None, None),
     ("AI_DB_PATH", "chat store path", (), "/data/ai.sqlite3", None, None),
@@ -125,14 +127,14 @@ def parse_env_file(path):
     return values
 
 
-def resolve(env_name, fallback, environ, file_env):
+def resolve(env_name, fallback, environ, file_env, env_file_label):
     """First non-empty of: environment, secrets file, fallback file."""
     value = environ.get(env_name, "").strip()
     if value:
         return "environment", value
     value = (file_env.get(env_name) or "").strip()
     if value:
-        return str(DEFAULT_ENV_FILE).replace(str(pathlib.Path.home()), "~"), value
+        return env_file_label, value
     if fallback is not None:
         try:
             value = fallback.read_text(encoding="utf-8").strip()
@@ -144,35 +146,44 @@ def resolve(env_name, fallback, environ, file_env):
 
 
 def resolve_backend(
-    key, names, fallback, environ, file_env, existing, env_file_label
+    key, names, fallback, environ, file_env, existing, env_file_label, omlx_key
 ):
-    """First non-empty of: environment, secrets file, key file, backend/.env."""
+    """First non-empty of: environment, secrets file, key file, backend/.env.
+
+    Every alias is checked in the environment before any alias is read from the
+    secrets file, so a shell value always wins over the file regardless of the
+    alias spelling.
+    """
     for name in names:
         value = environ.get(name, "").strip()
         if value:
             return "environment", value
+    for name in names:
         value = (file_env.get(name) or "").strip()
         if value:
             return env_file_label, value
-    if fallback is not None:
+    if fallback == "omlx":
         try:
-            value = fallback.read_text(encoding="utf-8").strip()
+            value = omlx_key.read_text(encoding="utf-8").strip()
         except OSError:
             value = ""
         if value:
-            return str(fallback).replace(str(pathlib.Path.home()), "~"), value
+            return str(omlx_key).replace(str(pathlib.Path.home()), "~"), value
     value = (existing.get(key) or "").strip()
     if value:
         return "backend/.env", value
     return None, ""
 
 
-def backend_rows(environ, file_env, existing, env_file_label):
+def backend_rows(environ, file_env, existing, env_file_label, omlx_key=None):
     """Build the backend/.env rows, generating the two tokens when absent."""
+    if omlx_key is None:
+        omlx_key = OMLX_KEY
     rows = []
     for key, label, names, default, generator, fallback in BACKEND_MAPPING:
         source, value = resolve_backend(
-            key, names, fallback, environ, file_env, existing, env_file_label
+            key, names, fallback, environ, file_env, existing, env_file_label,
+            omlx_key,
         )
         if not value:
             if generator == "token":
@@ -185,14 +196,28 @@ def backend_rows(environ, file_env, existing, env_file_label):
     return rows
 
 
+class DotenvValueError(ValueError):
+    """A value cannot be represented safely in a dotenv file."""
+
+
 def dotenv_value(value):
-    """Render one dotenv value, quoting only what would otherwise break it."""
+    """Render one dotenv value, choosing a quote style that parses back.
+
+    A single quote forces double quotes; a double quote, ``#`` or ``$`` forces
+    single quotes.  A value with both quote kinds (or a backslash) has no
+    unambiguous spelling in both compose and python-dotenv, so it is refused
+    rather than corrupted.  The error never contains the value.
+    """
     if not value:
         return ""
-    if any(character in value for character in "#'\"$"):
+    if "\\" in value or ("'" in value and '"' in value):
+        raise DotenvValueError("contains both quote kinds or a backslash")
+    if "'" in value:
+        return '"%s"' % value
+    if any(character in value for character in '#"$'):
         # Single quotes keep compose from interpolating $ and stop a # starting
         # a comment; spaces need no quoting in either dotenv dialect.
-        return "'%s'" % value.replace("'", "\\'")
+        return "'%s'" % value
     return value
 
 
@@ -214,6 +239,7 @@ def write_private(path, text):
     try:
         os.fchmod(handle, 0o600)
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            handle = -1  # fdopen owns the descriptor now
             stream.write(text)
         os.replace(temporary, path)
         os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
@@ -223,6 +249,9 @@ def write_private(path, text):
         except OSError:
             pass
         raise
+    finally:
+        if handle >= 0:
+            os.close(handle)
 
 
 def kconfig_string(value):
@@ -271,6 +300,11 @@ def main():
         if "\n" in value or "\r" in value:
             print("%s: value for %s contains a newline, refusing" % (key, label))
             return 2
+        try:
+            dotenv_value(value)
+        except DotenvValueError as exc:
+            print("%s: value for %s cannot be written: %s" % (key, label, exc))
+            return 2
 
     def unchanged(key, value):
         return (existing.get(key) or "").strip() == value
@@ -308,7 +342,9 @@ def main():
     written = skipped = 0
     rows = []
     for env_name, symbol, label, fallback in MAPPING:
-        source, value = resolve(env_name, fallback, os.environ, file_env)
+        source, value = resolve(
+            env_name, fallback, os.environ, file_env, env_file_label
+        )
         if not value:
             skipped += 1
             have = current_value(text, symbol)

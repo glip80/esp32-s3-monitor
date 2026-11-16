@@ -104,7 +104,7 @@ certs:
 	@tools/certs.sh $(ARGS)
 
 certs-dev:
-	@tools/certs.sh --dev
+	@tools/certs.sh --dev $(ARGS)
 
 # ---------------------------------------------------------------------------
 # Hub: the FastAPI backend the panel polls. `make certs` must have run once so
@@ -115,7 +115,7 @@ backend-test:
 	@cd backend && uv run pytest -v
 
 backend-provision:
-	@python3 tools/provision.py --backend-only
+	@python3 tools/provision.py --backend-only $(ARGS)
 
 backend-up:
 	@cd backend && docker compose up -d --build

@@ -18,8 +18,10 @@ def client() -> TestClient:
 
 
 def test_state_and_mac_documents_are_available(client):
+    unauth = client.get("/api/v1/state")
     state = client.get("/api/v1/state", headers=AUTH)
     mac = client.get("/api/v1/mac", headers=AUTH)
+    assert unauth.status_code == 401
     assert state.status_code == 200
     assert mac.status_code == 200
     assert "weather" in state.json()
