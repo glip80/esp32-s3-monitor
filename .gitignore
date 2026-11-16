@@ -10,5 +10,7 @@ dependencies.lock
 sim/build/
 *.ppm
 backend/certs/
+backend/certs-dev/
 main/net/certs/
+main/net/certs-dev/
 __pycache__/

@@ -4,11 +4,16 @@
 #
 #   tools/certs.sh            create a missing set, keep an existing one
 #   tools/certs.sh --force    re-mint the CA and both leaves from scratch
-#   tools/certs.sh --dev      re-mint a 30-day throwaway set
+#   tools/certs.sh --dev      mint a 30-day set for local hub work only
 #
-# Outputs (both directories are git-ignored, every private key is mode 600):
+# Outputs (all git-ignored, every private key is mode 600):
 #   backend/certs/ca.crt ca.key hub.crt hub.key board.crt board.key
 #   main/net/certs/ca.crt board.crt board.key        (firmware bundle)
+#
+# --dev writes the same file names under backend/certs-dev/ and
+# main/net/certs-dev/. That set is throwaway: the firmware bundles
+# main/net/certs/ca.crt, so a dev set is never trusted by a board build and must
+# not be copied over those files. The production directories stay untouched.
 #
 # The CA key stays in backend/certs/ and is never mounted into the hub; compose
 # mounts only hub.crt, hub.key and the public ca.crt.
@@ -47,8 +52,8 @@ HUB_DAYS=${HUB_DAYS:-825}
 BOARD_DAYS=${BOARD_DAYS:-3650}
 KEY_BITS=${KEY_BITS:-2048}
 
-CERT_DIR=${CERT_DIR:-$ROOT/backend/certs}
-FW_CERT_DIR=${FW_CERT_DIR:-$ROOT/main/net/certs}
+CERT_DIR=${CERT_DIR:-}
+FW_CERT_DIR=${FW_CERT_DIR:-}
 OPENSSL=${OPENSSL:-openssl}
 
 usage() {
@@ -57,9 +62,10 @@ tools/certs.sh [--force|--dev]
 
   (no flag)  create a missing set, keep an existing one
   --force    re-mint the CA and both leaves from scratch
-  --dev      re-mint a 30-day throwaway set
+  --dev      mint a 30-day set in certs-dev/, never trusted by the firmware
 
-Writes backend/certs/ (CA, hub and board) and main/net/certs/ (board bundle).
+Writes backend/certs/ (CA, hub and board) and main/net/certs/ (board bundle);
+--dev writes backend/certs-dev/ and main/net/certs-dev/ instead.
 Override the addresses with HUB_HOST, HUB_IP, BOARD_HOST and BOARD_IP.
 EOF
 }
@@ -77,10 +83,39 @@ case "${1:-}" in
         ;;
 esac
 
+if [ "$#" -gt 1 ]; then
+    echo "certs.sh: too many arguments" >&2
+    echo "usage: tools/certs.sh [--force|--dev]" >&2
+    exit 2
+fi
+
 if [ "$mode" = dev ]; then
     CA_DAYS=30
     HUB_DAYS=30
     BOARD_DAYS=30
+fi
+
+abs_path() {
+    case "$1" in
+        /*) path=$1 ;;
+        *) path=$PWD/$1 ;;
+    esac
+    printf '%s' "${path%/}"
+}
+
+# A dev set must never overwrite the files the firmware trusts.
+if [ "$mode" = dev ]; then
+    CERT_DIR=${CERT_DIR:-$ROOT/backend/certs-dev}
+    FW_CERT_DIR=${FW_CERT_DIR:-$ROOT/main/net/certs-dev}
+    if [ "$(abs_path "$CERT_DIR")" = "$ROOT/backend/certs" ] ||
+        [ "$(abs_path "$FW_CERT_DIR")" = "$ROOT/main/net/certs" ]; then
+        echo "certs.sh: --dev must not write the production directories" >&2
+        echo "  it writes backend/certs-dev/ and main/net/certs-dev/ by default" >&2
+        exit 1
+    fi
+else
+    CERT_DIR=${CERT_DIR:-$ROOT/backend/certs}
+    FW_CERT_DIR=${FW_CERT_DIR:-$ROOT/main/net/certs}
 fi
 
 for name in HUB_HOST HUB_IP BOARD_HOST BOARD_IP; do
@@ -200,7 +235,11 @@ summary() {
             printf '        %s\n' "$(san "$CERT_DIR/$leaf.crt")"
         fi
     done
-    echo "  firmware copies in $FW_CERT_DIR"
+    if [ "$mode" = dev ]; then
+        echo "  dev copies in $FW_CERT_DIR (not trusted by the firmware)"
+    else
+        echo "  firmware copies in $FW_CERT_DIR"
+    fi
 }
 
 complete=1
@@ -236,6 +275,8 @@ install_firmware "$CERT_DIR"
 
 echo "wrote certificates to $CERT_DIR"
 if [ "$mode" = dev ]; then
-    echo "dev set: these expire in 30 days; rebuild the firmware and reflash the board" >&2
+    echo "dev set: expires in 30 days and is NOT trusted by the firmware" >&2
+    echo "dev set: $ROOT/backend/certs and $ROOT/main/net/certs are untouched;" >&2
+    echo "         do not copy these files into a board build" >&2
 fi
 summary

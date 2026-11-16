@@ -28,7 +28,7 @@ help:
 	@echo "make size           component size report"
 	@echo "make certs          mint the local CA, hub leaf and board leaf (backend/certs)"
 	@echo "make certs HUB_IP=... override the hub's address for the certificate"
-	@echo "make certs-dev      re-mint that set with 30-day validity, for throwaway local work"
+	@echo "make certs-dev      mint a 30-day set in backend/certs-dev, never trusted by the firmware"
 	@echo "make sim            run the UI on the host, no flash, no board"
 	@echo "make sim-shot       render one deterministic frame to sim/build/sim-shot.ppm"
 	@echo "make sim-check      assert the simulator still renders and taps"
@@ -89,6 +89,9 @@ macmon-ip:
 # Hub TLS: one local CA, a leaf for the hub and a leaf for the board. The board
 # copies under main/net/certs/ are what the firmware bundles. Both directories
 # are git-ignored; override the addresses with HUB_HOST/HUB_IP/BOARD_HOST/BOARD_IP.
+# certs-dev writes backend/certs-dev/ and main/net/certs-dev/ instead: that set
+# expires in 30 days and is never trusted by the firmware, so it must not go
+# into a board build.
 # ---------------------------------------------------------------------------
 certs:
 	@tools/certs.sh
