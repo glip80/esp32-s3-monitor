@@ -18,8 +18,10 @@ class _ContractModel(BaseModel):
 
 
 class WeatherSection(_ContractModel):
-    valid: bool
-    online: bool
+    # valid/online/age_s are stamped by the document builder from the section
+    # cache, never by a source, so they default to "never seen" here.
+    valid: bool = False
+    online: bool = False
     age_s: int | None = Field(default=None, ge=0)
     temp_c: float
     tmax_c: float
@@ -41,8 +43,8 @@ class Device(_ContractModel):
 
 
 class DevicesSection(_ContractModel):
-    valid: bool
-    online: bool
+    valid: bool = False
+    online: bool = False
     age_s: int | None = Field(default=None, ge=0)
     total: int = Field(ge=0)
     active_total: int = Field(ge=0)
@@ -59,8 +61,8 @@ class Camera(_ContractModel):
 
 
 class CamerasSection(_ContractModel):
-    valid: bool
-    online: bool
+    valid: bool = False
+    online: bool = False
     age_s: int | None = Field(default=None, ge=0)
     items: list[Camera] = Field(max_length=6)
 
@@ -102,8 +104,8 @@ class MacProc(_ContractModel):
 
 
 class MacSection(_ContractModel):
-    valid: bool
-    online: bool
+    valid: bool = False
+    online: bool = False
     age_s: int | None = Field(default=None, ge=0)
     seq: int = Field(ge=0)
     host: str = Field(max_length=24)
