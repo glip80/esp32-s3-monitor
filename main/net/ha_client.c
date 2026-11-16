@@ -491,14 +491,20 @@ esp_err_t ha_start(void)
         return ESP_OK;
     }
 
-    s_lock = xSemaphoreCreateMutex();
-    if (s_lock == NULL) {
-        return ESP_ERR_NO_MEM;
+    /* Both are compile-time Kconfig strings: say so once and stay quiet, like
+       remote, macpoll and cam, instead of polling an empty host forever. */
+    if (CONFIG_MONITOR_HA_URL[0] == '\0') {
+        ESP_LOGW(TAG, "no MONITOR_HA_URL: the devices tab stays empty");
+        return ESP_ERR_INVALID_STATE;
     }
-
     if (CONFIG_MONITOR_HA_TOKEN[0] == '\0') {
         ESP_LOGW(TAG, "no token in MONITOR_HA_TOKEN: the devices tab stays empty");
         return ESP_ERR_INVALID_STATE;
+    }
+
+    s_lock = xSemaphoreCreateMutex();
+    if (s_lock == NULL) {
+        return ESP_ERR_NO_MEM;
     }
 
     snprintf(s_ctx.base, sizeof(s_ctx.base), "%s", CONFIG_MONITOR_HA_URL);

@@ -313,7 +313,7 @@ camera (decoded) plus the JPEG body.
 
 | Setting | Default |
 |---|---|
-| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.68.104:8099` |
+| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.68.101:8099` |
 | `MONITOR_CAM_USER` | empty — same as the dashboard `DASH_USER` |
 | `MONITOR_CAM_PASSWORD` | empty — same as `DASH_PASSWORD` |
 | `MONITOR_CAM_PERIOD_S` | `15` |
@@ -381,6 +381,23 @@ either.
 ```sh
 make menuconfig     # Monitor dashboard ->
 ```
+
+Credentials do not have to be typed into `menuconfig` for every build. They live
+in a 0600 file outside the repository, `~/.config/esp32-s3-monitor/secrets.env`,
+which `~/.zshrc` sources, and `make provision` carries them into the gitignored
+`sdkconfig`:
+
+```sh
+make provision                  # write what is set, skip what is not
+make provision ARGS=--check     # report only: symbols and lengths, never values
+```
+
+It maps `ESP32_WIFI_SSID` / `ESP32_WIFI_PASSWORD` onto `MONITOR_WIFI_SSID` /
+`MONITOR_WIFI_PASSWORD`, `ESP32_HA_URL` / `HASS_TOKEN` onto `MONITOR_HA_URL` /
+`MONITOR_HA_TOKEN`, `ESP32_CAM_URL` / `ESP32_CAM_USER` / `ESP32_CAM_PASSWORD`
+onto `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD`, `ESP32_TZ`
+onto `MONITOR_TZ`, and reads the oMLX key from `~/.omlx/lan_api_key.txt` into
+`MONITOR_AI_KEY`. `sdkconfig.defaults` is never touched — it is committed.
 
 - `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — empty means offline.
 - `MONITOR_DASHBOARD_NAME` — the name in the panel header and the web page
@@ -522,8 +539,8 @@ I wifi: time synchronised: 2026-11-15 10:56:52 (TZ=UTC0)
 Known limits:
 
 - Wi-Fi credentials live in `sdkconfig` (gitignored) — set them with
-  `make menuconfig` under *Monitor dashboard*. They are never written to
-  `sdkconfig.defaults`.
+  `make menuconfig` under *Monitor dashboard* or `make provision`. They are never
+  written to `sdkconfig.defaults`.
 - The framebuffer dump holds the console for ~30 s and adds enough memory
   pressure that `DOUBLE_FULL` tear mode can fail to initialise; it is off by
   default and only for bring-up.

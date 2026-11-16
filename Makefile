@@ -10,7 +10,7 @@ PORT     ?=
 IDF      = source $(ACTIVATE) >/dev/null 2>&1 && idf.py -B build $(if $(PORT),-p $(PORT),)
 
 .PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports version sim sim-shot sim-check \
-        macmon-install macmon-status macmon-uninstall macmon-ip
+        provision macmon-install macmon-status macmon-uninstall macmon-ip
 
 help:
 	@echo "make build          configure and compile"
@@ -18,6 +18,7 @@ help:
 	@echo "make flash PORT=... pin a specific port, e.g. /dev/cu.wchusbserial1420"
 	@echo "make monitor        serial console, Ctrl+] to quit"
 	@echo "make flash-monitor  flash then open the console"
+	@echo "make provision      copy Wi-Fi/HA/camera/oMLX credentials from the env into sdkconfig"
 	@echo "make ports          list serial ports with their USB IDs"
 	@echo "make macmon-install install the Mac metrics agent (login item, no sudo)"
 	@echo "make macmon-status  is the agent up, and on which URL"
@@ -42,6 +43,11 @@ monitor:
 
 flash-monitor:
 	@$(IDF) flash monitor
+
+# Credentials live in sdkconfig (gitignored) and are rendered from the
+# environment by tools/provision.py; see the README's Configure section.
+provision:
+	@python3 tools/provision.py $(ARGS)
 
 menuconfig:
 	@$(IDF) menuconfig

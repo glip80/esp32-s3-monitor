@@ -166,7 +166,7 @@ config MONITOR_CAM_URL
     default ""
     help
         Base URL of the cam-dashboard service, for example
-        http://192.168.68.104:8099 . The cameras tab polls
+        http://192.168.68.101:8099 . The cameras tab polls
         <url>/api/overview and pulls one still per online camera from
         <url>/api/frame. Leave empty to keep the cameras tab empty.
 
