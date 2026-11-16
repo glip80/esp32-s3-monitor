@@ -31,7 +31,7 @@ LVGL 9.
 - Header: the configured dashboard name, and the clock on the right with the
   link dot beside it. Footer: the board's IP on the left, `SYS 47°C 26K 0D`
   centred — SoC temperature, free internal heap in KiB and whole days of uptime,
-  amber from 65 °C — and `v1.6.0` plus the commit count on the right.
+  amber from 65 °C — and `v1.6.1` plus the commit count on the right.
 - Tap the Wi-Fi card for the last 60 samples of RSSI as a line chart with
   min/avg/max, and the weather card for the next 24 hours of temperature. The
   four summary cards open the tab they summarise instead — see

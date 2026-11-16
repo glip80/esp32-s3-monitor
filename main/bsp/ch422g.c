@@ -37,10 +37,14 @@ static uint16_t s_latch;
 /* ------------------------------------------------------------------------- */
 /* Raw helpers                                                                */
 /* ------------------------------------------------------------------------- */
+/* Byte-wide writes only belong to the CH422G layout (0x24 mode / 0x38 latch);
+   the 16-bit IO extension writes through reg_write(). */
+#if !CONFIG_MONITOR_EXPANDER_IOEXT16
 static esp_err_t write_byte(i2c_master_dev_handle_t dev, uint8_t value)
 {
     return i2c_master_transmit(dev, &value, 1, 100);
 }
+#endif
 
 static esp_err_t reg_write(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t value)
 {
@@ -108,8 +112,10 @@ static void scan_bus(void)
 #if CONFIG_MONITOR_EXPANDER_IOEXT16
 /* A PCA9554 has four registers (0,1,2,3); a PCA9555 has eight, duplicating every
    port function per port. Driving a 9555 with 9554 register numbers leaves all
-   pins as inputs, so the panel stays dark even though every write "succeeds". */
-static void probe_register_map(i2c_master_dev_handle_t dev)
+   pins as inputs, so the panel stays dark even though every write "succeeds".
+   Kept for bring-up: nothing calls it in a normal build, so call it by hand when
+   a panel reports success and stays dark. */
+static void __attribute__((unused)) probe_register_map(i2c_master_dev_handle_t dev)
 {
     ESP_LOGW(TAG, "probing expander register map (0x5A pattern):");
     for (uint8_t reg = 0; reg < 8; reg++) {
