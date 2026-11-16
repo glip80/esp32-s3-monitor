@@ -1,0 +1,103 @@
+{
+  "api": 1,
+  "boot_id": "d3f1a9c7-2b64-4e18-8a05-6c9f4b7e21aa",
+  "rev": 48213,
+  "weather": {
+    "valid": true,
+    "online": true,
+    "age_s": 42,
+    "temp_c": 7.4,
+    "tmax_c": 9.0,
+    "tmin_c": 2.1,
+    "humidity": 81,
+    "wind_kmh": 14.5,
+    "code": 61,
+    "hourly": [
+      6.8, 6.2, 5.7, 5.3, 5.0, 4.8, 5.4, 6.5,
+      7.6, 8.4, 8.9, 9.0, 8.7, 8.1, 7.4, 6.9,
+      6.3, 5.8, 5.4, 5.1, 4.9, 4.7, 4.5, 4.3
+    ],
+    "label": "Berlin"
+  },
+  "devices": {
+    "valid": true,
+    "online": true,
+    "age_s": 3,
+    "total": 18,
+    "active_total": 4,
+    "items": [
+      {
+        "entity_id": "light.desk_lamp",
+        "name": "Desk lamp",
+        "kind": "load",
+        "state": "on",
+        "active": true,
+        "available": true
+      },
+      {
+        "entity_id": "cover.office_blind",
+        "name": "Office blind",
+        "kind": "cover",
+        "state": "open",
+        "active": true,
+        "available": true
+      },
+      {
+        "entity_id": "media_player.studio",
+        "name": "Studio speaker",
+        "kind": "media",
+        "state": "playing",
+        "active": true,
+        "available": true
+      },
+      {
+        "entity_id": "climate.office",
+        "name": "Office climate",
+        "kind": "climate",
+        "state": "heat",
+        "active": true,
+        "available": true
+      },
+      {
+        "entity_id": "sensor.office_temp",
+        "name": "Office temperature",
+        "kind": "sensor",
+        "state": "21.4",
+        "active": false,
+        "available": true
+      },
+      {
+        "entity_id": "lock.front_door",
+        "name": "Front door",
+        "kind": "lock",
+        "state": "locked",
+        "active": false,
+        "available": true
+      },
+      {
+        "entity_id": "vacuum.robot",
+        "name": "Robot vacuum",
+        "kind": "vacuum",
+        "state": "docked",
+        "active": false,
+        "available": false
+      }
+    ]
+  },
+  "cameras": {
+    "valid": false,
+    "online": false,
+    "age_s": null,
+    "items": []
+  },
+  "notices": [
+    {
+      "severity": "warn",
+      "text": "Robot vacuum unavailable"
+    },
+    {
+      "severity": "info",
+      "text": "Bin day tomorrow"
+    }
+  ]
+}

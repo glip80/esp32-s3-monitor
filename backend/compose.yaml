@@ -1,0 +1,26 @@
+services:
+  hub:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: panel-hub:latest
+    ports:
+      - "8097:8097"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AI_DB_PATH: /data/ai.sqlite3
+    volumes:
+      - panel-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  panel-data:

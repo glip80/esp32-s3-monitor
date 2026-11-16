@@ -1,0 +1,63 @@
+{
+  "api": 1,
+  "boot_id": "d3f1a9c7-2b64-4e18-8a05-6c9f4b7e21aa",
+  "rev": 48220,
+  "mac": {
+    "valid": true,
+    "online": true,
+    "age_s": 2,
+    "seq": 184322,
+    "host": "alex-studio",
+    "os": "macOS 15.2",
+    "uptime_s": 382144,
+    "load": [3.42, 2.87, 2.51],
+    "cpu_pct": 24.6,
+    "cores": [
+      42.0, 35.5, 28.1, 19.4, 12.8, 8.3,
+      6.1, 4.7, 3.2, 2.5, 1.9, 1.2
+    ],
+    "core_mhz": [
+      3228, 3180, 3042, 2894, 2710, 2556,
+      2184, 2064, 1944, 1820, 1700, 1588
+    ],
+    "p_count": 8,
+    "gpu_pct": 11.3,
+    "gpu_mhz": 612,
+    "gpu_temp_c": 39.5,
+    "cpu_temp_c": 46.2,
+    "fan_rpm": 1298,
+    "pkg_w": 16.7,
+    "mem": {
+      "total_kb": 67108864,
+      "used_kb": 28704768,
+      "app_kb": 18874368,
+      "cached_kb": 12582912,
+      "wired_kb": 7340032,
+      "compressed_kb": 2490368,
+      "free_kb": 25821184,
+      "swap_used_kb": 262144,
+      "swap_total_kb": 2097152,
+      "pressure": 18
+    },
+    "disk": {
+      "total_kb": 994662584,
+      "free_kb": 412316860
+    },
+    "net": {
+      "iface": "en0",
+      "rx_bps": 48213,
+      "tx_bps": 9214
+    },
+    "procs": [
+      { "pid": 431, "name": "WindowServer", "cpu": 11.8, "mem_kb": 1179648 },
+      { "pid": 8821, "name": "Google Chrome", "cpu": 9.4, "mem_kb": 2097152 },
+      { "pid": 512, "name": "kernel_task", "cpu": 6.2, "mem_kb": 524288 },
+      { "pid": 9042, "name": "Code Helper", "cpu": 4.7, "mem_kb": 786432 },
+      { "pid": 1187, "name": "mds_stores", "cpu": 3.1, "mem_kb": 196608 },
+      { "pid": 2210, "name": "loginwindow", "cpu": 2.6, "mem_kb": 131072 },
+      { "pid": 3376, "name": "Dock", "cpu": 1.9, "mem_kb": 102400 },
+      { "pid": 1450, "name": "Terminal", "cpu": 1.4, "mem_kb": 153600 }
+    ],
+    "proc_total": 613
+  }
+}

@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://panel.local/contract/panel-mac.v1.schema.json",
+  "title": "Panel Mac document, version 1",
+  "description": "macOS performance sample fetched from macmon and served to the board.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["api", "boot_id", "rev", "mac"],
+  "properties": {
+    "api": {
+      "description": "Contract version. Bumped only on an incompatible change.",
+      "type": "integer",
+      "const": 1
+    },
+    "boot_id": {
+      "description": "Identity of the hub process that produced this document.",
+      "type": "string",
+      "minLength": 1
+    },
+    "rev": {
+      "description": "Monotonic revision of the document, starting at 0.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "mac": { "$ref": "#/$defs/mac" }
+  },
+  "$defs": {
+    "mac": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "valid",
+        "online",
+        "age_s",
+        "seq",
+        "host",
+        "os",
+        "uptime_s",
+        "load",
+        "cpu_pct",
+        "cores",
+        "core_mhz",
+        "p_count",
+        "gpu_pct",
+        "gpu_mhz",
+        "gpu_temp_c",
+        "cpu_temp_c",
+        "fan_rpm",
+        "pkg_w",
+        "mem",
+        "disk",
+        "net",
+        "procs",
+        "proc_total"
+      ],
+      "properties": {
+        "valid": { "type": "boolean" },
+        "online": { "type": "boolean" },
+        "age_s": {
+          "description": "Age of the newest sample in seconds, or null when never seen.",
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "seq": {
+          "description": "macmon's own sample sequence number.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "host": { "type": "string", "maxLength": 24 },
+        "os": { "type": "string", "maxLength": 20 },
+        "uptime_s": { "type": "integer", "minimum": 0 },
+        "load": {
+          "description": "1, 5 and 15 minute load averages.",
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "cpu_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "cores": {
+          "description": "Per logical core busy percentage.",
+          "type": "array",
+          "items": { "type": "number", "minimum": 0, "maximum": 100 },
+          "maxItems": 16
+        },
+        "core_mhz": {
+          "description": "Per logical core frequency in MHz.",
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 },
+          "maxItems": 16
+        },
+        "p_count": {
+          "description": "Number of performance cores.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "gpu_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "gpu_mhz": { "type": "integer", "minimum": 0 },
+        "gpu_temp_c": { "type": "number" },
+        "cpu_temp_c": { "type": "number" },
+        "fan_rpm": { "type": "integer", "minimum": 0 },
+        "pkg_w": { "type": "number", "minimum": 0 },
+        "mem": { "$ref": "#/$defs/mem" },
+        "disk": { "$ref": "#/$defs/disk" },
+        "net": { "$ref": "#/$defs/net" },
+        "procs": {
+          "description": "Top processes by CPU, at most eight rows.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/proc" },
+          "maxItems": 8
+        },
+        "proc_total": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "mem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_kb",
+        "used_kb",
+        "app_kb",
+        "cached_kb",
+        "wired_kb",
+        "compressed_kb",
+        "free_kb",
+        "swap_used_kb",
+        "swap_total_kb",
+        "pressure"
+      ],
+      "properties": {
+        "total_kb": { "type": "integer", "minimum": 0 },
+        "used_kb": { "type": "integer", "minimum": 0 },
+        "app_kb": { "type": "integer", "minimum": 0 },
+        "cached_kb": { "type": "integer", "minimum": 0 },
+        "wired_kb": { "type": "integer", "minimum": 0 },
+        "compressed_kb": { "type": "integer", "minimum": 0 },
+        "free_kb": { "type": "integer", "minimum": 0 },
+        "swap_used_kb": { "type": "integer", "minimum": 0 },
+        "swap_total_kb": { "type": "integer", "minimum": 0 },
+        "pressure": {
+          "description": "macOS memory pressure in percent.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    "disk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total_kb", "free_kb"],
+      "properties": {
+        "total_kb": { "type": "integer", "minimum": 0 },
+        "free_kb": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "net": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["iface", "rx_bps", "tx_bps"],
+      "properties": {
+        "iface": { "type": "string" },
+        "rx_bps": { "type": "integer", "minimum": 0 },
+        "tx_bps": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "proc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pid", "name", "cpu", "mem_kb"],
+      "properties": {
+        "pid": { "type": "integer", "minimum": 0 },
+        "name": { "type": "string", "maxLength": 21 },
+        "cpu": { "type": "number", "minimum": 0 },
+        "mem_kb": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}
