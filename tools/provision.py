@@ -43,6 +43,7 @@ MAPPING = (
     ("ESP32_CAM_URL", "CONFIG_MONITOR_CAM_URL", "camera dashboard URL", None),
     ("ESP32_CAM_USER", "CONFIG_MONITOR_CAM_USER", "camera dashboard user", None),
     ("ESP32_CAM_PASSWORD", "CONFIG_MONITOR_CAM_PASSWORD", "camera dashboard password", None),
+    ("ESP32_AI_URL", "CONFIG_MONITOR_AI_URL", "oMLX URL", None),
     ("ESP32_AI_KEY", "CONFIG_MONITOR_AI_KEY", "oMLX key", OMLX_KEY),
     ("ESP32_TZ", "CONFIG_MONITOR_TZ", "POSIX timezone", None),
 )

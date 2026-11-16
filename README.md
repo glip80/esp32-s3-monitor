@@ -285,7 +285,8 @@ model load.
   assets. The bars are driven by a deterministic spectrum in this version; the 512-point
   FFT in `bsp/audio_spectrum.c` is wired up with the voice work, when there is real PCM to
   feed it.
-- **Defaults:** `http://192.168.68.104:8088` (oMLX listens on 8088, not 8000) and
+- **Defaults:** no URL — `make provision` writes `ESP32_AI_URL` into
+  `MONITOR_AI_URL` (oMLX listens on 8088, not 8000); the model is
   `Qwen3.6-35B-A3B-OptiQ-4bit`. The key is `~/.omlx/lan_api_key.txt`; empty URL or key
   leaves the tab saying `OFFLINE - NO oMLX`.
 - Full protocol, memory budget and limits: [`docs/ai-chat.md`](docs/ai-chat.md).
@@ -352,7 +353,7 @@ Then point the firmware at it and flash:
 
 ```sh
 # sdkconfig / make menuconfig
-CONFIG_MONITOR_MACMON_URL="http://192.168.68.104:9100/metrics.json"
+CONFIG_MONITOR_MACMON_URL="http://192.168.68.101:9100/metrics.json"
 ```
 
 The panel is a cache, not a request: sampling runs on its own tick, so the
@@ -395,9 +396,9 @@ make provision ARGS=--check     # report only: symbols and lengths, never values
 It maps `ESP32_WIFI_SSID` / `ESP32_WIFI_PASSWORD` onto `MONITOR_WIFI_SSID` /
 `MONITOR_WIFI_PASSWORD`, `ESP32_HA_URL` / `HASS_TOKEN` onto `MONITOR_HA_URL` /
 `MONITOR_HA_TOKEN`, `ESP32_CAM_URL` / `ESP32_CAM_USER` / `ESP32_CAM_PASSWORD`
-onto `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD`, `ESP32_TZ`
-onto `MONITOR_TZ`, and reads the oMLX key from `~/.omlx/lan_api_key.txt` into
-`MONITOR_AI_KEY`. `sdkconfig.defaults` is never touched — it is committed.
+onto `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD`, `ESP32_AI_URL`
+onto `MONITOR_AI_URL`, `ESP32_TZ` onto `MONITOR_TZ`, and reads the oMLX key from
+`~/.omlx/lan_api_key.txt` into `MONITOR_AI_KEY`. `sdkconfig.defaults` is never touched — it is committed.
 
 - `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — empty means offline.
 - `MONITOR_DASHBOARD_NAME` — the name in the panel header and the web page

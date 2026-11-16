@@ -82,12 +82,13 @@ config MONITOR_HA_PERIOD_S
 
 config MONITOR_AI_URL
     string "oMLX base URL (empty = the AI tab stays offline)"
-    default "http://192.168.68.104:8088"
+    default ""
     help
         Base URL of the local oMLX server, without /v1. The tab posts to
         <url>/v1/chat/completions with stream:true. oMLX listens on 8088 here,
         not the documented default 8000 -- port 8000 on this network belongs to
-        another service.
+        another service. `make provision` writes it from ESP32_AI_URL; leave it
+        empty and the tab says "OFFLINE - NO oMLX".
 
 config MONITOR_AI_KEY
     string "oMLX API key"
