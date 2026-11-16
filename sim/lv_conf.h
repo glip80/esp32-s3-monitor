@@ -20,6 +20,7 @@
 #define LV_COLOR_FORMAT_DEFAULT     LV_COLOR_FORMAT_RGB565
 #define LV_DEF_REFR_PERIOD          15
 
+#define LV_FONT_MONTSERRAT_10       1
 #define LV_FONT_MONTSERRAT_12       1
 #define LV_FONT_MONTSERRAT_14       1
 #define LV_FONT_MONTSERRAT_16       1

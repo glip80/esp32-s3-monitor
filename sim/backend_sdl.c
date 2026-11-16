@@ -14,6 +14,7 @@
 #include "lvgl.h"
 #include "sim.h"
 #include "ui_dashboard.h"
+#include "ui_visual.h"
 
 static bool s_closed;
 
@@ -74,6 +75,12 @@ int sim_run_sdl(const sim_opts_t *opts)
     if (ui_dashboard_create() != ESP_OK) {
         fprintf(stderr, "sim: ui_dashboard_create failed\n");
         return 1;
+    }
+    if (opts->tab >= 0) {
+        ui_dashboard_set_tab(opts->tab);
+    }
+    if (opts->face >= 0) {
+        ui_visual_set_emotion((ai_emotion_t)opts->face);
     }
     printf("sim: dashboard up, q quits, 0-3 scenarios, w wifi, space freeze\n");
 

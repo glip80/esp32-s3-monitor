@@ -3,11 +3,17 @@ dependencies:
     version: ">=5.5.5"
 
   lvgl/lvgl:
-    version: "^9"
+    # Pinned: "^9" resolves to 9.5 on a fresh tree, and 9.5 dropped the v8
+    # aliases (lv_obj_set_hidden/_clickable/_scrollable) the UI is written
+    # against. "~9.6" takes 9.6.x patches and cannot slip to 9.7.
+    version: "~9.6"
     public: true
 
   espressif/esp_lvgl_adapter:
     version: "^0.7"
 
   espressif/esp_lcd_touch_gt911:
+    version: "^1"
+
+  espressif/esp_new_jpeg:
     version: "^1"

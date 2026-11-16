@@ -4,22 +4,33 @@ idf_component_register(
     SRCS
         "main.c"
         "metrics.c"
+        "mac_stats.c"
         "metrics_view.c"
         "diag.c"
         "bsp/ch422g.c"
         "bsp/i2c_sweep.c"
         "bsp/touch_gt911.c"
         "bsp/bsp_display.c"
+        "bsp/audio_spectrum.c"
         "net/monitor_wifi.c"
         "net/monitor_remote.c"
+        "net/mac_poll.c"
         "net/weather.c"
         "net/weather_text.c"
         "net/ha_client.c"
+        "net/ai_sse.c"
+        "net/ai_chat.c"
+        "net/cam_client.c"
         "net/http_service.c"
         "ui/ui_dashboard.c"
+        "ui/ui_mac.c"
         "ui/ui_weather.c"
         "ui/ui_devices.c"
+        "ui/ui_cameras.c"
         "ui/ui_icons.c"
+        "ui/ui_visual.c"
+        "ui/ui_orb.c"
+        "ui/ui_ai.c"
         "ui/lv_mem_psram.c"
     INCLUDE_DIRS "." "bsp" "net" "ui" "${CMAKE_BINARY_DIR}/generated"
     REQUIRES
@@ -35,6 +46,7 @@ idf_component_register(
         app_update
         bootloader_support
         json
+        esp_new_jpeg
         lvgl
         esp_lcd_touch
         esp_lcd_touch_gt911

@@ -80,6 +80,113 @@ config MONITOR_HA_PERIOD_S
     range 5 3600
     default 30
 
+config MONITOR_AI_URL
+    string "oMLX base URL (empty = the AI tab stays offline)"
+    default ""
+    help
+        Base URL of the local oMLX server, without /v1. The tab posts to
+        <url>/v1/chat/completions with stream:true. oMLX listens on 8088 here,
+        not the documented default 8000 -- port 8000 on this network belongs to
+        another service. `make provision` writes it from ESP32_AI_URL; leave it
+        empty and the tab says "OFFLINE - NO oMLX".
+
+config MONITOR_AI_KEY
+    string "oMLX API key"
+    default ""
+    help
+        Required: oMLX rejects requests beyond loopback without a bearer key and
+        this firmware has no keyless mode, so an empty key leaves the tab
+        offline. The LAN key is in ~/.omlx/lan_api_key.txt. Keep it out of
+        shared sdkconfig files.
+
+        Sent as a bearer header over plain HTTP: LAN only, never across the
+        internet, and treat it as a whole-server credential rather than a
+        read-only inference key.
+
+config MONITOR_AI_MODEL
+    string "Model id"
+    default "Qwen3.6-35B-A3B-OptiQ-4bit"
+    help
+        Any id from GET /v1/models on the same server.
+
+config MONITOR_AI_PERSONA
+    string "Assistant persona (one phrase)"
+    default "Pixl, the face on a 7-inch home instrument panel"
+
+config MONITOR_AI_MAX_TOKENS
+    int "Reply token budget"
+    range 16 400
+    default 120
+
+config MONITOR_AI_SELFTEST
+    bool "Send one prompt 6 s after boot"
+    default n
+    help
+        Diagnostic. Exercises request -> stream -> emotion without a finger on
+        the panel, so the network path can be checked on a headless bring-up.
+        The reply is visible in the console as "reply N chars, emotion X".
+
+config MONITOR_AI_TIMEOUT_S
+    int "Socket timeout (seconds)"
+    range 10 180
+    default 60
+    help
+        Must cover a cold model load, which was measured at 13-18 s: oMLX does
+        not send response headers until the model is resident.
+
+choice MONITOR_UI_START_TAB
+    prompt "View shown at boot"
+    default MONITOR_UI_START_DASHBOARD
+    help
+        The MAC view is always reachable through the tab strip; this only
+        decides which one the panel shows after a reset.
+
+config MONITOR_UI_START_DASHBOARD
+    bool "Dashboard"
+
+config MONITOR_UI_START_MAC
+    bool "Mac metrics"
+
+endchoice
+
+config MONITOR_MACMON_URL
+    string "Mac metrics endpoint (tools/macmon/macmon.py)"
+    default ""
+    help
+        JSON endpoint served by macmon.py on the Mac, for example
+        http://192.168.1.10:9100/metrics.json . Leave empty to keep the MAC
+        tab empty: the rest of the dashboard is unaffected.
+
+config MONITOR_MACMON_PERIOD_S
+    int "Mac metrics poll period (seconds)"
+    range 1 30
+    default 2
+
+config MONITOR_CAM_URL
+    string "CAM dashboard base URL (empty = cameras tab stays empty)"
+    default ""
+    help
+        Base URL of the cam-dashboard service, for example
+        http://192.168.68.101:8099 . The cameras tab polls
+        <url>/api/overview and pulls one still per online camera from
+        <url>/api/frame. Leave empty to keep the cameras tab empty.
+
+config MONITOR_CAM_USER
+    string "CAM dashboard user (empty = anonymous)"
+    default ""
+
+config MONITOR_CAM_PASSWORD
+    string "CAM dashboard password"
+    default ""
+    help
+        The same DASH_USER / DASH_PASSWORD the dashboard's login uses. Keep it
+        in sdkconfig (gitignored), not in sdkconfig.defaults.
+
+config MONITOR_CAM_PERIOD_S
+    int "Camera poll period (seconds)"
+    range 5 300
+    default 15
+
 config MONITOR_HTTP_ENABLE
     bool "Serve the dashboard page, /api/metrics and /update over HTTP"
     default y

@@ -9,7 +9,8 @@ ACTIVATE ?= $(HOME)/.espressif/tools/activate_idf_v5.5.6.sh
 PORT     ?=
 IDF      = source $(ACTIVATE) >/dev/null 2>&1 && idf.py -B build $(if $(PORT),-p $(PORT),)
 
-.PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports version sim sim-shot sim-check
+.PHONY: help build app flash monitor flash-monitor menuconfig size clean fullclean erase ports version sim sim-shot sim-check \
+        provision macmon-install macmon-status macmon-uninstall macmon-ip
 
 help:
 	@echo "make build          configure and compile"
@@ -17,7 +18,11 @@ help:
 	@echo "make flash PORT=... pin a specific port, e.g. /dev/cu.wchusbserial1420"
 	@echo "make monitor        serial console, Ctrl+] to quit"
 	@echo "make flash-monitor  flash then open the console"
+	@echo "make provision      copy Wi-Fi/HA/camera/oMLX credentials from the env into sdkconfig"
 	@echo "make ports          list serial ports with their USB IDs"
+	@echo "make macmon-install install the Mac metrics agent (login item, no sudo)"
+	@echo "make macmon-status  is the agent up, and on which URL"
+	@echo "make macmon-ip      print the Mac address the board should poll"
 	@echo "make menuconfig     configure Wi-Fi, Home Assistant and the dashboard name"
 	@echo "make version        print the firmware version from CMakeLists.txt"
 	@echo "make size           component size report"
@@ -39,6 +44,11 @@ monitor:
 flash-monitor:
 	@$(IDF) flash monitor
 
+# Credentials live in sdkconfig (gitignored) and are rendered from the
+# environment by tools/provision.py; see the README's Configure section.
+provision:
+	@python3 tools/provision.py $(ARGS)
+
 menuconfig:
 	@$(IDF) menuconfig
 
@@ -56,6 +66,21 @@ sim-check:
 
 ports:
 	@source $(ACTIVATE) >/dev/null 2>&1 && python -m serial.tools.list_ports -v || true
+
+# ---------------------------------------------------------------------------
+# Mac side: the JSON endpoint the MAC tab polls. Independent of the firmware.
+# ---------------------------------------------------------------------------
+macmon-install:
+	@tools/macmon/install.sh install
+
+macmon-status:
+	@tools/macmon/install.sh status
+
+macmon-uninstall:
+	@tools/macmon/install.sh uninstall
+
+macmon-ip:
+	@tools/macmon/install.sh ip
 
 version:
 	@awk -F'"' '/^set\(PROJECT_VER/ {print $$2}' CMakeLists.txt

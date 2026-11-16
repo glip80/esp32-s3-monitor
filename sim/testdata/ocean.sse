@@ -1,0 +1,18 @@
+data: {"id":"chatcmpl-91e4b79e","object":"chat.completion.chunk","created":1794771083,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-91e4b79e","object":"chat.completion.chunk","created":1794771083,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"role":"assistant"}}]}
+
+data: {"id":"chatcmpl-91e4b79e","object":"chat.completion.chunk","created":1794771084,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":"["}}]}
+
+data: {"id":"chatcmpl-91e4b79e","object":"chat.completion.chunk","created":1794771084,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":"neutral] The ocean covers more than"}}]}
+
+data: {"id":"chatcmpl-91e4b79e","object":"chat.completion.chunk","created":1794771084,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":" 70% of Earth's surface but"}}]}
+
+data: {"id":"chatcmpl-91e4b79e","object":"chat.completion.chunk","created":1794771084,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":" less than 20% has been explored"}}]}
+
+data: {"id":"chatcmpl-91e4b79e","object":"chat.completion.chunk","created":1794771084,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{"content":"."}}]}
+
+data: {"id":"chatcmpl-91e4b79e","object":"chat.completion.chunk","created":1794771084,"model":"Qwen3.6-35B-A3B-OptiQ-4bit","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

@@ -6,6 +6,8 @@
 #include <time.h>
 
 #include "bsp_display.h"
+#include "cJSON.h"
+#include "cam_client.h"
 #include "diag.h"
 #include "esp_app_desc.h"
 #include "esp_lv_adapter.h"
@@ -16,7 +18,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "ha_client.h"
+#include "ai_chat.h"
 #include "http_service.h"
+#include "mac_poll.h"
+#include "mac_stats.h"
 #include "metrics.h"
 #include "monitor_remote.h"
 #include "monitor_wifi.h"
@@ -37,6 +42,31 @@ static void log_heap(const char *step)
 }
 
 #define FIRST_FRAME_DELAY_MS 150
+
+/* ------------------------------------------------------------------------- */
+/* JSON allocator                                                             */
+/* ------------------------------------------------------------------------- */
+static void *json_alloc(size_t size)
+{
+    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+}
+
+static void json_free(void *ptr)
+{
+    heap_caps_free(ptr);
+}
+
+/* The cJSON hooks are process-global and every component that parses JSON here
+   wants its tree in PSRAM. Installing them once, before the first of those
+   components starts, removes the ordering hazard: weather, the remote poll,
+   Home Assistant and the AI tab all start in this function, and the one that
+   happens to install last would otherwise switch the allocator under a task
+   that is already mid-parse. */
+static void json_psram_init(void)
+{
+    cJSON_Hooks hooks = {.malloc_fn = json_alloc, .free_fn = json_free};
+    cJSON_InitHooks(&hooks);
+}
 
 /* Which slot this image came from, and the version baked into it: the two facts
    needed to tell a fresh OTA boot from the one before it. */
@@ -96,8 +126,13 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(err);
 
+    /* Before any parser: see json_psram_init(). */
+    json_psram_init();
+
     /* Sampler first, so the first paint already has numbers. */
     ESP_ERROR_CHECK(monitor_metrics_start());
+    /* The Mac store must exist before the UI can draw its tab. */
+    ESP_ERROR_CHECK(mac_stats_init());
 
     static bsp_display_t disp;
     bool have_display = (bsp_display_init(&disp) == ESP_OK);
@@ -138,19 +173,49 @@ void app_main(void)
             ESP_LOGW(TAG, "HTTP service unavailable; OTA is off");
         }
 #endif
-    }
-    log_heap("after display+ui");
-    monitor_remote_start();
-    weather_start();
-    log_heap("after weather");
 
-    /* Home Assistant last: it polls over the link the block above just brought
-       up, and its 192 KB body buffer is the largest optional allocation on the
-       heap. No token is a valid configuration, not an error. */
-    const esp_err_t ha_err = ha_start();
-    if (ha_err != ESP_OK && ha_err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGW(TAG, "Home Assistant feed off: %s", esp_err_to_name(ha_err));
+        /* Every client below speaks HTTP through lwIP, so none of them may run
+           before monitor_wifi_start() has brought esp_netif up. Without
+           credentials it returns early, the tcpip thread never exists, and the
+           first socket call asserts "Invalid mbox" and reboots the board. */
+        log_heap("after display+ui");
+        monitor_remote_start();
+        weather_start();
+        log_heap("after weather");
+
+        /* Home Assistant last: it polls over the link brought up above, and its
+           192 KB body buffer is the largest optional allocation on the heap. No
+           token is a valid configuration, not an error. */
+        const esp_err_t ha_err = ha_start();
+        if (ha_err != ESP_OK && ha_err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "Home Assistant feed off: %s", esp_err_to_name(ha_err));
+        }
+
+        /* The Mac poller is optional in exactly the same way: no URL, no
+           traffic. Started last so its 4 KB stack comes out of what the
+           services above left on the internal heap. */
+        const esp_err_t mac_err = mac_poll_start();
+        if (mac_err != ESP_OK && mac_err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "Mac metrics off: %s", esp_err_to_name(mac_err));
+        }
+
+        /* Camera stills are the largest PSRAM user (four decoded 368x154 frames
+           plus four copies for LVGL), so this starts after the smaller feeds.
+           It is an HTTP client too: same lwIP precondition as the rest. */
+        const esp_err_t cam_err = cam_start();
+        if (cam_err != ESP_OK && cam_err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "camera feed off: %s", esp_err_to_name(cam_err));
+        }
     }
+
+    /* The AI tab last: it needs the link the block above brought up, and its
+       view store is PSRAM so it cannot starve internal RAM. No URL or key is a
+       valid configuration, not an error. */
+    const esp_err_t ai_err = ai_chat_start();
+    if (ai_err != ESP_OK && ai_err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "AI chat off: %s", esp_err_to_name(ai_err));
+    }
+    log_heap("after ai");
 
     /* A freshly updated image boots as PENDING_VERIFY and has to be confirmed,
        or the bootloader rolls it back on the next reset. Reaching the steady

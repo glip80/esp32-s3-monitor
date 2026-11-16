@@ -503,7 +503,7 @@ void ui_devices_status(char *out, size_t len)
     } else if (total == 0) {
         snprintf(out, len, "NO DEVICES");
     } else {
-        snprintf(out, len, "%d OF %d ACTIVE | UPDATED %dS AGO", active, total,
+        snprintf(out, len, "%d OF %d ACTIVE / %dS AGO", active, total,
                  age < 0 ? 0 : age);
     }
 }

@@ -213,6 +213,13 @@ static void draw_bell(lv_obj_t *p, int s, lv_color_t c)
     shape(p, u(7, s), u(11, s), u(2, s), u(3, s), u(1, s), c);
 }
 
+static void draw_camera(lv_obj_t *p, int s, lv_color_t c)
+{
+    shape(p, u(4, s), u(1, s), u(5, s), u(3, s), u(1, s), c);
+    outline(p, u(1, s), u(4, s), u(14, s), u(9, s), u(2, s), u(2, s), c);
+    outline(p, u(5, s), u(6, s), u(6, s), u(5, s), LV_RADIUS_CIRCLE, u(1, s), c);
+}
+
 lv_obj_t *ui_icon_create(lv_obj_t *parent, ui_icon_t kind, int size, lv_color_t color)
 {
     lv_obj_t *root = lv_obj_create(parent);
@@ -243,6 +250,7 @@ lv_obj_t *ui_icon_create(lv_obj_t *parent, ui_icon_t kind, int size, lv_color_t 
     case UI_ICON_VACUUM:  draw_vacuum(root, size, color); break;
     case UI_ICON_DOOR:    draw_door(root, size, color); break;
     case UI_ICON_BELL:    draw_bell(root, size, color); break;
+    case UI_ICON_CAMERA:  draw_camera(root, size, color); break;
     default:              break;
     }
     return root;
