@@ -40,8 +40,12 @@ BOARD_POLL_INTERVAL_S = 5.0
 # A metrics body is tiny; a hung board must not hold the poller for long.
 METRICS_TIMEOUT_S = 2.0
 
-# 1.4 MiB is the current image; a slow Wi-Fi upload still fits in 30 s.
-OTA_TIMEOUT_S = 30.0
+# The upload timeout scales with the body: the endpoint accepts 4 MiB, and a
+# slow Wi-Fi link at roughly 20 kB/s needs about 210 s for that. The current
+# 1.4 MiB image gets about 73 s. The floor covers connection setup and a slow
+# first chunk.
+OTA_MIN_UPLOAD_TIMEOUT_S = 30.0
+OTA_UPLOAD_BYTES_PER_SECOND = 20_000.0
 
 # After the upload the board reboots (about a second) and boots the new slot.
 # The rollback decision needs the full window, so a board that keeps answering
@@ -88,6 +92,12 @@ def _non_negative_int(value: object) -> int:
     return 0 if number is None else max(0, int(number))
 
 
+def ota_upload_timeout(image_size: int) -> float:
+    """The upload timeout for one body: a 30 s floor, scaled for 4 MiB."""
+
+    return max(OTA_MIN_UPLOAD_TIMEOUT_S, image_size / OTA_UPLOAD_BYTES_PER_SECOND)
+
+
 class BoardStatus(BaseModel):
     """One board health sample, as ``GET /api/v1/device`` returns it."""
 
@@ -126,6 +136,10 @@ class BoardUnauthorized(BoardError):
 
 class BoardUnavailable(BoardError):
     """The board could not be reached, or answered an unusable body."""
+
+
+class BoardTimeout(BoardError):
+    """The board did not finish receiving the image before the upload timeout."""
 
 
 class BoardRejected(BoardError):
@@ -210,6 +224,9 @@ class BoardSource:
         # A reboot makes metrics fail for a few seconds; that is expected
         # during an OTA verification, so the failure streak stays quiet.
         self._verifying = False
+        # A missing CA with a configured board is a startup misconfiguration;
+        # warn once, not on every 5 s poll.
+        self._warned_missing_ca = False
 
     @property
     def base_url(self) -> str:
@@ -226,12 +243,25 @@ class BoardSource:
         return self._last_ok
 
     def _make_client(self) -> httpx.AsyncClient:
+        if self._base_url and not self._ca_certfile and not self._warned_missing_ca:
+            # The board presents the local CA; the system store does not trust
+            # it, so every poll will fail until CA_CERTFILE is set. Say so
+            # once, without echoing the address or the token.
+            logger.warning(
+                "CA_CERTFILE is empty while PANEL_BASE_URL is set; "
+                "the board's local CA is not trusted and the poll will fail"
+            )
+            self._warned_missing_ca = True
         return httpx.AsyncClient(
             base_url=self._base_url,
             # An unset CA means the system trust store; the board on the LAN
             # uses the local CA, so production always sets this.
             verify=self._ca_certfile or True,
             timeout=METRICS_TIMEOUT_S,
+            # The request carries the shared panel token to a reserved LAN
+            # address: never route it through HTTPS_PROXY/ALL_PROXY or read a
+            # .netrc for it.
+            trust_env=False,
         )
 
     def _client_or_create(self) -> httpx.AsyncClient:
@@ -342,14 +372,13 @@ class BoardSource:
         """Upload one image to ``/update`` and watch the reboot's verdict.
 
         Raises BoardUnauthorized for a missing/wrong panel token,
-        BoardUnavailable when the board cannot be reached before or during the
-        upload, and BoardRejected when the board refuses the image itself.
+        BoardUnavailable when the board cannot be reached before the upload,
+        BoardTimeout when the body stops flowing, and BoardRejected when the
+        board refuses the image itself.
         """
 
         if not self._token:
             raise BoardUnauthorized("no panel token is configured")
-        if not image:
-            raise BoardUnavailable("the firmware image is empty")
 
         before = await self.poll(self._clock.now())
         if not before.online:
@@ -363,12 +392,20 @@ class BoardSource:
                 "/update",
                 content=image,
                 headers=self._headers(content_length=len(image)),
-                timeout=OTA_TIMEOUT_S,
+                # The write scales with the body, but connecting to a board
+                # that is off must still fail in the metrics timeout, not
+                # after the whole upload budget.
+                timeout=httpx.Timeout(
+                    ota_upload_timeout(len(image)), connect=METRICS_TIMEOUT_S
+                ),
             )
         except (httpx.ReadError, httpx.ReadTimeout, httpx.RemoteProtocolError):
             # The reboot cut the response after the body was written. The
             # metrics watch below is the authority on whether it took.
             pass
+        except httpx.WriteTimeout as exc:
+            # The body stopped flowing: the board is there but did not take it.
+            raise BoardTimeout(f"the upload timed out: {type(exc).__name__}") from None
         except (httpx.HTTPError, httpx.InvalidURL, OSError) as exc:
             raise BoardUnavailable(f"the upload failed: {type(exc).__name__}") from None
         else:
@@ -378,23 +415,31 @@ class BoardSource:
             if response.status_code >= 400:
                 raise BoardRejected(response.status_code)
 
-        return await self._await_version(before.version, started)
+        return await self._await_boot(before, started)
 
-    async def _await_version(self, old_version: str, started: float) -> OtaResult:
-        """Poll metrics until the version moves or the 60 s window closes."""
+    async def _await_boot(self, before: BoardStatus, started: float) -> OtaResult:
+        """Poll metrics until the board boots another version or partition.
+
+        The two OTA slots alternate, so a rebuilt image with the same version
+        string still changes ``partition`` (ota_0 <-> ota_1). Only a board
+        whose version *and* partition both stayed the same was rolled back.
+        """
 
         deadline = started + OTA_VERIFY_TIMEOUT_S
-        last_version: str | None = None
+        last: BoardStatus | None = None
         self._verifying = True
         try:
             while self._clock.now() < deadline:
                 status = await self.poll(self._clock.now())
                 if status.online:
-                    last_version = status.version
-                    if status.version and status.version != old_version:
+                    last = status
+                    if (
+                        status.version != before.version
+                        or status.partition != before.partition
+                    ):
                         return OtaResult(
                             status="updated",
-                            from_version=old_version,
+                            from_version=before.version,
                             to_version=status.version,
                             waited_s=round(self._clock.now() - started, 1),
                         )
@@ -403,16 +448,21 @@ class BoardSource:
         finally:
             self._verifying = False
 
-        # The window closed with the old version still answering: the new slot
-        # booted, failed its pending-verify and the bootloader reverted it. A
-        # board that never answered again gives no verdict.
-        verdict: Literal["rolled_back", "unknown"] = (
-            "rolled_back" if last_version == old_version else "unknown"
-        )
+        # Any change returned above, so the window closed with the same version
+        # and partition still answering: the new slot failed its pending-verify
+        # and the bootloader reverted it. A board that never answered again
+        # gives no verdict at all.
+        if last is None:
+            return OtaResult(
+                status="unknown",
+                from_version=before.version,
+                to_version=None,
+                waited_s=round(self._clock.now() - started, 1),
+            )
         return OtaResult(
-            status=verdict,
-            from_version=old_version,
-            to_version=last_version if verdict == "rolled_back" else None,
+            status="rolled_back",
+            from_version=before.version,
+            to_version=last.version,
             waited_s=round(self._clock.now() - started, 1),
         )
 

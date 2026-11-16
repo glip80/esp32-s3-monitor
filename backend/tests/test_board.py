@@ -14,6 +14,7 @@ import threading
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 import app.routes.device as device_route
 from app.clock import FakeClock
@@ -22,14 +23,17 @@ from app.settings import Settings
 from app.sources.board import (
     BOARD_POLL_INTERVAL_S,
     MAX_OTA_BYTES,
+    OTA_MIN_UPLOAD_TIMEOUT_S,
     BoardPoller,
     BoardRejected,
     BoardSource,
+    BoardTimeout,
     BoardUnauthorized,
     BoardUnavailable,
     OtaResult,
     board_configured,
     board_from_payload,
+    ota_upload_timeout,
 )
 from app.state import app_state
 
@@ -58,7 +62,9 @@ class FakeBoard:
         token: str = TOKEN,
         ota_token: str | None = None,
         reboot_to: str | None = None,
+        reboot_partition: str | None = None,
         ota_reset: bool = False,
+        ota_write_timeout: bool = False,
         go_dark: bool = False,
     ) -> None:
         self.version = version
@@ -67,7 +73,9 @@ class FakeBoard:
         self.token = token
         self.ota_token = ota_token if ota_token is not None else token
         self.reboot_to = reboot_to
+        self.reboot_partition = reboot_partition
         self.ota_reset = ota_reset
+        self.ota_write_timeout = ota_write_timeout
         self.go_dark = go_dark
         self.dark = False
         self.metrics_status = 200
@@ -125,11 +133,17 @@ class FakeBoard:
             self.updates += 1
             self.upload_len = len(request.content)
             self.upload_headers = request.headers
+            if self.ota_write_timeout:
+                # The body stopped mid-transfer: the board never rebooted.
+                raise httpx.WriteTimeout("upload timed out", request=request)
             if self.go_dark:
                 self.dark = True
             if self.reboot_to is not None:
                 # The new slot answers only once the board has rebooted.
                 self.version = self.reboot_to
+            if self.reboot_partition is not None:
+                # A same-version rebuild still flips ota_0 <-> ota_1.
+                self.partition = self.reboot_partition
             self.down_polls = self.down_after_upload
             if self.ota_reset:
                 # The board reset the socket after writing the image.
@@ -209,9 +223,32 @@ def test_poll_is_https_with_the_configured_ca(monkeypatch):
 
     assert captured["base_url"] == BASE
     assert captured["verify"] == CA
+    assert captured["trust_env"] is False
     assert seen[0].url.scheme == "https"
     assert seen[0].url.path == "/api/metrics"
     assert seen[0].headers["X-Panel-Token"] == TOKEN
+
+
+def test_an_empty_ca_warns_once_per_process(caplog):
+    source = BoardSource(
+        clock=FakeClock(1000.0), base_url=BASE, token=TOKEN, ca_certfile=""
+    )
+
+    with caplog.at_level(logging.WARNING, logger="app.sources.board"):
+        first = source._make_client()
+        second = source._make_client()
+
+    asyncio.run(first.aclose())
+    asyncio.run(second.aclose())
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if "CA_CERTFILE" in record.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert TOKEN not in warnings[0]
+    assert BASE not in warnings[0]
 
 
 def test_a_200_updates_every_device_field(clock):
@@ -416,6 +453,14 @@ def test_a_one_mib_image_reaches_update_with_length_and_token(clock):
     assert source.status(clock).version == "1.3.0"
 
 
+def test_the_upload_timeout_scales_with_the_body():
+    assert ota_upload_timeout(0) == OTA_MIN_UPLOAD_TIMEOUT_S
+    assert ota_upload_timeout(1024 * 1024) == pytest.approx(52.4288)
+    at_cap = ota_upload_timeout(MAX_OTA_BYTES)
+    assert at_cap == pytest.approx(209.7152)
+    assert at_cap > 3 * OTA_MIN_UPLOAD_TIMEOUT_S
+
+
 def test_a_reboot_connection_reset_is_success(clock):
     board = FakeBoard(reboot_to="1.3.0", ota_reset=True)
     source = make_ota_source(board, clock)
@@ -431,8 +476,24 @@ def test_a_reboot_connection_reset_is_success(clock):
     )
 
 
+def test_a_same_version_partition_flip_is_updated(clock):
+    """A rebuilt image keeps the version but boots the other OTA slot."""
+
+    board = FakeBoard(reboot_partition="ota_1")
+    source = make_ota_source(board, clock)
+
+    result = asyncio.run(source.ota(IMAGE))
+
+    assert board.updates == 1
+    assert result.status == "updated"
+    assert result.from_version == "1.2.3"
+    assert result.to_version == "1.2.3"
+    assert result.waited_s == 2.0
+    assert source.status(clock).partition == "ota_1"
+
+
 def test_a_rolled_back_version_is_reported_after_sixty_seconds(clock):
-    board = FakeBoard()  # no reboot_to: the old slot keeps answering
+    board = FakeBoard()  # no reboot_to/reboot_partition: the old slot answers
     source = make_ota_source(board, clock)
 
     result = asyncio.run(source.ota(IMAGE))
@@ -443,6 +504,60 @@ def test_a_rolled_back_version_is_reported_after_sixty_seconds(clock):
     assert result.to_version == "1.2.3"
     assert result.waited_s == 60.0
     assert clock.now() == 1060.0
+    # The unchanged version was not enough: the partition stayed put too.
+    assert source.status(clock).partition == "ota_0"
+
+
+def test_a_write_timeout_is_a_distinct_error(clock, monkeypatch):
+    board = FakeBoard(ota_write_timeout=True)
+    source = make_ota_source(board, clock)
+
+    with pytest.raises(BoardTimeout):
+        asyncio.run(source.ota(IMAGE))
+
+    assert board.updates == 1
+
+    monkeypatch.setattr(device_route, "board_source", source)
+    response = TestClient(app).post(
+        "/api/v1/device/ota",
+        headers={**HEADERS, "Content-Type": "application/octet-stream"},
+        content=IMAGE,
+    )
+
+    assert response.status_code == 504
+    assert response.json() == {
+        "ok": False,
+        "error": {
+            "code": "ota_timeout",
+            "message": "the board did not finish the upload in time",
+        },
+    }
+    assert "unreachable" not in response.text
+
+
+def test_a_wrong_token_on_the_metrics_poll_is_board_unauthorized(clock, monkeypatch):
+    """The pre-upload metrics 401 is the first board answer, not the upload."""
+
+    board = FakeBoard(token="the-board-expects-another-token")
+    source = make_ota_source(board, clock)
+
+    with pytest.raises(BoardUnauthorized):
+        asyncio.run(source.ota(IMAGE))
+
+    assert board.updates == 0
+    assert [request.url.path for request in board.requests] == ["/api/metrics"]
+
+    monkeypatch.setattr(device_route, "board_source", source)
+    response = TestClient(app).post(
+        "/api/v1/device/ota",
+        headers={**HEADERS, "Content-Type": "application/octet-stream"},
+        content=IMAGE,
+    )
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "board_unauthorized"
+    assert board.updates == 0
+    assert not device_route._ota_lock.locked()
 
 
 def test_a_board_that_never_returns_is_unknown(clock):
@@ -617,6 +732,172 @@ def test_post_device_ota_rejects_more_than_four_mib(monkeypatch):
 
     assert response.status_code == 413
     assert response.json()["error"]["code"] == "ota_too_large"
+
+
+def test_post_device_ota_caps_a_chunked_body(monkeypatch):
+    """No Content-Length means the stream itself must enforce the cap."""
+
+    class _NoUpload:
+        async def ota(self, image) -> OtaResult:
+            raise AssertionError("an oversized image reached the board")
+
+    monkeypatch.setattr(device_route, "board_source", _NoUpload())
+
+    def chunks():
+        # 4,259,840 bytes: just past the 4 MiB slot, and deliberately without
+        # a declared length so the early header check cannot catch it.
+        for _ in range(65):
+            yield b"x" * 65536
+
+    response = TestClient(app).post(
+        "/api/v1/device/ota",
+        headers={**HEADERS, "Content-Type": "application/octet-stream"},
+        content=chunks(),
+    )
+
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "ota_too_large"
+
+
+def _streaming_request(chunks: list[bytes]) -> Request:
+    """A POST whose body arrives in chunks and declares no Content-Length."""
+
+    pending = list(chunks)
+
+    async def receive():
+        if pending:
+            body = pending.pop(0)
+            return {
+                "type": "http.request",
+                "body": body,
+                "more_body": bool(pending),
+            }
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    return Request(
+        {
+            "type": "http",
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/v1/device/ota",
+            "raw_path": b"/api/v1/device/ota",
+            "query_string": b"",
+            "headers": [],
+            "client": ("testclient", 50000),
+            "server": ("testserver", 80),
+        },
+        receive,
+    )
+
+
+def test_a_body_without_a_content_length_is_capped(monkeypatch):
+    """The stream cap catches a body whose header cannot be trusted."""
+
+    class _NoUpload:
+        async def ota(self, image) -> OtaResult:
+            raise AssertionError("an oversized image reached the board")
+
+    monkeypatch.setattr(device_route, "board_source", _NoUpload())
+    request = _streaming_request([b"x" * 65536] * 65)
+
+    response = asyncio.run(device_route.upload_firmware(request))
+
+    assert response.status_code == 413
+    assert json.loads(response.body)["error"]["code"] == "ota_too_large"
+    assert not device_route._ota_lock.locked()
+
+
+def _disconnecting_request() -> Request:
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    return Request(
+        {
+            "type": "http",
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/v1/device/ota",
+            "raw_path": b"/api/v1/device/ota",
+            "query_string": b"",
+            "headers": [],
+            "client": ("testclient", 50000),
+            "server": ("testserver", 80),
+        },
+        receive,
+    )
+
+
+def test_a_client_disconnect_during_the_upload_is_400(monkeypatch):
+    class _NoUpload:
+        async def ota(self, image) -> OtaResult:
+            raise AssertionError("a disconnected body reached the board")
+
+    monkeypatch.setattr(device_route, "board_source", _NoUpload())
+
+    response = asyncio.run(device_route.upload_firmware(_disconnecting_request()))
+
+    assert response.status_code == 400
+    assert json.loads(response.body) == {
+        "ok": False,
+        "error": {"code": "upload_aborted", "message": "the upload was interrupted"},
+    }
+    assert not device_route._ota_lock.locked()
+
+
+def test_a_concurrent_ota_is_409(monkeypatch):
+    started = threading.Event()
+    release = threading.Event()
+
+    class SlowSource:
+        async def ota(self, image) -> OtaResult:
+            started.set()
+            await asyncio.to_thread(release.wait, 2.0)
+            return OtaResult(
+                status="updated",
+                from_version="1.2.3",
+                to_version="1.3.0",
+                waited_s=1.0,
+            )
+
+    monkeypatch.setattr(device_route, "board_source", SlowSource())
+    assert not device_route._ota_lock.locked()
+
+    first: dict[str, object] = {}
+
+    def run_first() -> None:
+        first["response"] = TestClient(app).post(
+            "/api/v1/device/ota",
+            headers={**HEADERS, "Content-Type": "application/octet-stream"},
+            content=IMAGE,
+        )
+
+    worker = threading.Thread(target=run_first)
+    worker.start()
+    try:
+        assert started.wait(2.0)
+        second = TestClient(app).post(
+            "/api/v1/device/ota",
+            headers={**HEADERS, "Content-Type": "application/octet-stream"},
+            content=b"\xe9",
+        )
+        assert second.status_code == 409
+        assert second.json() == {
+            "ok": False,
+            "error": {
+                "code": "ota_in_progress",
+                "message": "another firmware update is running",
+            },
+        }
+    finally:
+        release.set()
+        worker.join(5.0)
+
+    assert not worker.is_alive()
+    assert first["response"].status_code == 200
+    assert first["response"].json()["ota"]["status"] == "updated"
+    assert not device_route._ota_lock.locked()
 
 
 def test_post_device_ota_rejects_an_empty_body(monkeypatch):

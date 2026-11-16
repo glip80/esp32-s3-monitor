@@ -12,14 +12,17 @@ valid and the fault is in the hub-to-board configuration.
 """
 
 import logging
+import threading
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
 
 from ..auth import require_token
 from ..sources.board import (
     MAX_OTA_BYTES,
     BoardRejected,
+    BoardTimeout,
     BoardUnauthorized,
     BoardUnavailable,
     board_source,
@@ -29,6 +32,12 @@ from ..state import app_state
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_token)])
+
+# One update at a time. A threading lock rather than asyncio.Lock because the
+# route can run under more than one event loop (tests do) and the check must be
+# non-blocking: a second upload is told 409 at once, never queued behind a 60 s
+# verification.
+_ota_lock = threading.Lock()
 
 # The panel's upload is capped before it is buffered; the board's own slot is
 # 4 MiB, so a larger body cannot be a valid image.
@@ -89,17 +98,41 @@ def read_device() -> JSONResponse:
 
 @router.post("/device/ota")
 async def upload_firmware(request: Request) -> JSONResponse:
+    """Forward one raw image and wait for the board to boot it.
+
+    The request stays open for the whole update: the upload (its timeout
+    scales with the body: 30 s minimum, about 210 s at the 4 MiB cap) plus up
+    to 60 s of version/partition watching. Expect roughly 95 s in practice for
+    the current 1.4 MiB image; the enforced worst case is the upload timeout
+    plus 60 s (about 135 s for 1.4 MiB, ~270 s at the cap). The caller's
+    timeout must exceed that. A second upload while one is running is 409
+    ``ota_in_progress``.
+    """
+
+    if not _ota_lock.acquire(blocking=False):
+        return _error(409, "ota_in_progress", "another firmware update is running")
+    try:
+        return await _ota_response(request)
+    finally:
+        _ota_lock.release()
+
+
+async def _ota_response(request: Request) -> JSONResponse:
     try:
         image = await _read_image(request)
     except _ImageTooLarge:
         return _error(413, "ota_too_large", "firmware image is larger than 4 MiB")
     except _EmptyImage:
         return _error(400, "empty_image", "no firmware image in the body")
+    except ClientDisconnect:
+        return _error(400, "upload_aborted", "the upload was interrupted")
 
     try:
         result = await board_source.ota(image)
     except BoardUnauthorized:
         return _error(502, "board_unauthorized", "the board rejected the hub token")
+    except BoardTimeout:
+        return _error(504, "ota_timeout", "the board did not finish the upload in time")
     except BoardUnavailable:
         return _error(502, "board_unavailable", "the board is unreachable")
     except BoardRejected as exc:
