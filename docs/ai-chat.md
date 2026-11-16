@@ -78,12 +78,15 @@ canvas, so it costs far less than a bitmap face would.
 
 ## Develop without flashing
 
+The AI tab is index 4 (dashboard, devices, cameras, Mac, AI), so every shot says
+`--tab 4`:
+
 ```sh
 make sim                                                # window, mouse is a finger
-sim/build/sim --shot ai.ppm --tab 2 --frames 400        # the AI tab, headless
-sim/build/sim --shot reply.ppm --tab 2 --tap 352,356    # a quick prompt, then the reply
-sim/build/sim --shot kb.ppm --tab 2 --tap 460,402       # the keyboard sheet
-sim/build/sim --shot sad.ppm --tab 2 --face 3           # force an emotion (0..6)
+sim/build/sim --shot ai.ppm --tab 4 --frames 400        # the AI tab, headless
+sim/build/sim --shot reply.ppm --tab 4 --tap 352,356    # a quick prompt, then the reply
+sim/build/sim --shot kb.ppm --tab 4 --tap 460,402       # the keyboard sheet
+sim/build/sim --shot sad.ppm --tab 4 --face 3           # force an emotion (0..6)
 make sim-check                                          # determinism + 10 assertions
 ```
 
