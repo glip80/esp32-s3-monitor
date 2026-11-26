@@ -402,12 +402,23 @@ The endpoint has no authentication and listens on every interface, because the
 panel on the LAN is its only client; run it with `--host 127.0.0.1` if the
 network is not trusted.
 
-Then point the firmware at it and flash:
+Then point the firmware at it and flash. The Mac's DHCP address moves, so keep
+the URL in the secrets file rather than typing it into `menuconfig`; `make
+provision` writes it into `sdkconfig`:
 
 ```sh
-# sdkconfig / make menuconfig
-CONFIG_MONITOR_MACMON_URL="http://192.168.68.101:9100/metrics.json"
+# in ~/.config/esp32-s3-monitor/secrets.env -- refresh the address with
+# `make macmon-ip` whenever the Mac's DHCP lease moves
+ESP32_MACMON_URL="http://192.168.68.114:9100/metrics.json"
 ```
+
+```sh
+make provision && make flash
+```
+
+Leaving `CONFIG_MONITOR_MACMON_URL` empty is allowed — the MAC tab then stays
+empty until the next provision, which is the usual cause of a dead MAC tab after
+`sdkconfig` is regenerated.
 
 The panel is a cache, not a request: sampling runs on its own tick, so the
 board's poll never waits on `top`. When the Mac is asleep, off the network or
@@ -449,7 +460,8 @@ make provision ARGS=--check     # report only: symbols and lengths, never values
 It maps `ESP32_WIFI_SSID` / `ESP32_WIFI_PASSWORD` onto `MONITOR_WIFI_SSID` /
 `MONITOR_WIFI_PASSWORD`, `ESP32_HA_URL` / `HASS_TOKEN` onto `MONITOR_HA_URL` /
 `MONITOR_HA_TOKEN`, `ESP32_CAM_URL` / `ESP32_CAM_USER` / `ESP32_CAM_PASSWORD`
-onto `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD`, `ESP32_AI_URL`
+onto `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD`,
+`ESP32_MACMON_URL` onto `MONITOR_MACMON_URL`, `ESP32_AI_URL`
 onto `MONITOR_AI_URL`, `ESP32_TZ` onto `MONITOR_TZ`, and reads the oMLX key from
 `~/.omlx/lan_api_key.txt` into `MONITOR_AI_KEY`. `sdkconfig.defaults` is never touched — it is committed.
 
@@ -472,7 +484,7 @@ onto `MONITOR_AI_URL`, `ESP32_TZ` onto `MONITOR_TZ`, and reads the oMLX key from
 
   tab; an empty URL or token leaves it showing `HOME ASSISTANT OFFLINE`.
 - `MONITOR_MACMON_URL` — the `macmon.py` endpoint for the MAC tab, empty means
-  the tab stays empty.
+  the tab stays empty. `make provision` fills it from `ESP32_MACMON_URL`.
 - `MONITOR_MACMON_PERIOD_S` — Mac poll interval, default 2 s.
 - `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD` — the
   cam-dashboard service for the cameras tab; empty URL leaves it empty.

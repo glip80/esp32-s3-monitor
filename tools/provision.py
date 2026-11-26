@@ -2,7 +2,7 @@
 """provision -- render the board's private credentials into sdkconfig.
 
 `sdkconfig` is gitignored and is the only place this firmware reads Wi-Fi, Home
-Assistant, camera dashboard and oMLX credentials from (see
+Assistant, camera dashboard, Mac metrics and oMLX credentials from (see
 `main/Kconfig.projbuild`).  Retyping them into menuconfig for every reflash is
 the error-prone part, so this maps environment variables -- normally sourced
 from `~/.config/esp32-s3-monitor/secrets.env` by `~/.zshrc` -- onto the matching
@@ -43,6 +43,7 @@ MAPPING = (
     ("ESP32_CAM_URL", "CONFIG_MONITOR_CAM_URL", "camera dashboard URL", None),
     ("ESP32_CAM_USER", "CONFIG_MONITOR_CAM_USER", "camera dashboard user", None),
     ("ESP32_CAM_PASSWORD", "CONFIG_MONITOR_CAM_PASSWORD", "camera dashboard password", None),
+    ("ESP32_MACMON_URL", "CONFIG_MONITOR_MACMON_URL", "Mac metrics URL", None),
     ("ESP32_AI_URL", "CONFIG_MONITOR_AI_URL", "oMLX URL", None),
     ("ESP32_AI_KEY", "CONFIG_MONITOR_AI_KEY", "oMLX key", OMLX_KEY),
     ("ESP32_TZ", "CONFIG_MONITOR_TZ", "POSIX timezone", None),
