@@ -257,10 +257,12 @@ layout (`/api/metrics` `slot_kb`) before pushing.
 
 ```sh
 source ~/.espressif/tools/activate_idf_v5.5.6.sh
+# Absolute path back to this repo: the cd below leaves backend/certs/ca.crt behind.
+REPO=/absolute/path/to/bionic-gecko
 cd <hermes-gadget-sdk>/firmware/esp32
 idf.py -B build-7c build
 od -An -tx1 -N1 build-7c/hermes_gadget.bin   # expect: e9
-curl --cacert backend/certs/ca.crt \
+curl --cacert "$REPO/backend/certs/ca.crt" \
   -H "X-Panel-Token: <panel-token>" \
   --data-binary @build-7c/hermes_gadget.bin https://<board-ip>/update
 ```
@@ -273,7 +275,22 @@ reserve that for recovery, not for the switch test.
 
 ## Security
 
-There is no authentication: anyone on the LAN can read the values and flash the
-board. That matches a home instrument panel on a trusted network. Do not expose
-port 80 to the internet; if that is ever needed, put the OTA endpoint behind a
-reverse proxy with auth and TLS termination.
+The board serves HTTPS on 443 with a leaf signed by the local CA and keeps its
+copy of that CA in `main/net/certs/`. `GET /api/metrics` and `POST /update`
+require the panel token in the `X-Panel-Token` header; an unset token fails
+closed, so no caller is accepted. `GET /` is an anonymous static shell with no
+values or credentials in it: the browser prompts for the token once and keeps
+it in `sessionStorage` only. The hub sends its own `PANEL_TOKEN` on every board
+request.
+
+No credential is compiled into a firmware image. The panel token lives in NVS
+alongside `ha-token`, `cam-user`, `cam-pass` and `ai-key`. Set or rotate one on
+the serial console with `secret <name> <value>` — `secret list` names them and
+never prints values, `secret <name> clear` removes one — or push the mode-600
+payload from `make provision-board PORT=...`. After rotating `panel-token`,
+set the hub's `PANEL_TOKEN` to the same value and restart the hub.
+
+Token plus TLS closes the unauthenticated OTA path without hardware changes.
+Secure Boot v2, signed OTA, flash encryption, NVS encryption and anti-rollback
+are still opt-in because they burn eFuses or need a key partition; see
+[Security and opt-in hardware hardening](security.md) before enabling them.

@@ -106,26 +106,28 @@ make backend-provision     # backend/.env, mode 600; generates the two tokens
 make backend-up            # docker compose up -d --build
 make backend-state         # container health
 make backend-test          # pytest; no board, certs or network needed
-curl --cacert backend/certs/ca.crt https://ap-mini.local:8097/healthz
+curl --cacert backend/certs/ca.crt https://hub.local:8097/healthz
 ```
 
 - The hub is HTTPS only. Import `backend/certs/ca.crt` into the Mac/browser
-  trust store (or pass `--cacert` to `curl`); the firmware **will** bundle its
-  own copy from `main/net/certs/ca.crt`, added by the companion firmware plan.
-- The board's HTTPS URL is `https://192.168.1.x` (the certificate's IP SAN),
-  set as `PANEL_BASE_URL`; `esp32-panel.local` is for browsers, not the
-  container's resolver.
-- The board's HTTPS server, `PANEL_TOKEN`/`X-Panel-Token` and the
-  `main/net/certs/` bundle arrive with the companion firmware plan. Until it
-  lands, this branch's firmware is plain HTTP and the board poll/OTA report
-  offline, so `PANEL_BASE_URL`/`CA_CERTFILE` are not usable.
+  trust store (or pass `--cacert` to `curl`); the firmware bundles its own copy
+  from `main/net/certs/ca.crt`.
+- The board serves HTTPS on 443 with a leaf signed by that CA. Its URL is
+  `https://192.168.1.20` (the certificate's IP SAN), set as `PANEL_BASE_URL`;
+  `esp32-panel.local` is for browsers, not the container's resolver.
+- `GET /api/metrics` and `POST /update` require the panel token in
+  `X-Panel-Token`. The board reads it from NVS (`secret panel-token <value>`);
+  the hub sends its matching `PANEL_TOKEN`. `GET /` is an anonymous static
+  shell that prompts for the token and keeps it in `sessionStorage` only.
 - `backend/.env` is git-ignored and mode 600. `BACKEND_TOKEN` and `PANEL_TOKEN`
   are generated once and reused; `HASS_TOKEN`, the camera credentials and the
   oMLX key are copied from the existing secrets file.
 - The CA **key** (`backend/certs/ca.key`) stays on the host and is never
   mounted into the container. Only the hub leaf, its key and the public CA are.
 - Full architecture, env table, failure modes, certificate rotation and the
-  rollback runbook: [`docs/backend.md`](docs/backend.md).
+  rollback runbook: [`docs/backend.md`](docs/backend.md). Board authentication,
+  credential rotation and opt-in hardware hardening:
+  [`docs/security.md`](docs/security.md).
 
 ## Hardware facts
 
@@ -420,7 +422,7 @@ camera (decoded) plus the JPEG body.
 
 | Setting | Default |
 |---|---|
-| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.1.x:8099` |
+| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.1.10:8099` |
 | `cam-user` (NVS) | unset — same as the dashboard `DASH_USER` |
 | `cam-pass` (NVS) | unset — same as `DASH_PASSWORD` |
 | `MONITOR_CAM_PERIOD_S` | `15` |
@@ -451,15 +453,15 @@ make macmon-status           # is it up, and on which URL
 make macmon-ip               # the address the board should poll
 ```
 
-The endpoint has no authentication and listens on every interface, because the
+The endpoint is unauthenticated and listens on every interface, because the
 panel on the LAN is its only client; run it with `--host 127.0.0.1` if the
-network is not trusted.
+network is not trusted. Authenticating it is on the security backlog.
 
 Then point the firmware at it and flash:
 
 ```sh
 # sdkconfig / make menuconfig
-CONFIG_MONITOR_MACMON_URL="http://192.168.1.x:9100/metrics.json"
+CONFIG_MONITOR_MACMON_URL="http://192.168.1.10:9100/metrics.json"
 ```
 
 The panel is a cache, not a request: sampling runs on its own tick, so the
@@ -542,6 +544,11 @@ python3 -m serial.tools.miniterm /dev/cu.wchusbserial* 115200 --raw
 | `reboot` | restart the board |
 | `factory-reset yes` | erase NVS (Wi-Fi and every other setting) and restart; the image's `sdkconfig` Wi-Fi seed applies again |
 | `help` | the command list |
+
+The `secret` command is how credentials are rotated without a rebuild: for
+example, `secret panel-token <value>` on the console plus the same value in the
+hub's `PANEL_TOKEN` (sent as `X-Panel-Token`). `make provision-board` pushes the
+same five names from the mode-600 payload in one pass for unattended setup.
 
 The console echoes ordinary input, including a Wi-Fi passphrase; it goes to the
 terminal and is never logged. A `secret <name> <value>` value is the exception:
@@ -705,7 +712,7 @@ I bsp_display: RGB panel up: 800x480, 2 frame buffer(s) in PSRAM
 I bsp_display: cleared 2 framebuffer(s) to 0x0882
 I gt911: controller at 0x5D, product id "911"
 I bsp_display: touch ready (INT=0, addr 0x5D)
-I wifi: got ip 192.168.1.x
+I wifi: got ip 192.168.1.20
 I wifi: time synchronised: 2026-11-15 10:56:52 (TZ=UTC0)
 ```
 
@@ -733,8 +740,8 @@ Known limits:
 - `REMOTE` stays `--` until `CONFIG_MONITOR_REMOTE_URL` points at a JSON endpoint.
 - Time is UTC unless `CONFIG_MONITOR_TZ` is set to a POSIX zone such as `KST-9`.
 - Internal RAM is tight: **27 KiB free** with Wi-Fi and weather running (PSRAM
-  holds 13.4 MB free). Enough for this firmware; adding TLS, OTA or another
-  network task needs the memory budget revisited first.
+  holds 13.4 MB free). Enough for the HTTPS server and OTA client as shipped;
+  adding another network task needs the memory budget revisited first.
 
 The bring-up recipe, the expander register map, and the panel-off triage list are
 in `skills/esp32-s3-touch-lcd-7c/SKILL.md` (also installed at

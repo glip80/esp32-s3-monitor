@@ -110,7 +110,7 @@ BACKEND_MAPPING = (
     ("PANEL_TOKEN", "board token", ("PANEL_TOKEN",), None, "token", None),
     ("CA_CERTFILE", "CA bundle in the container",
      ("CA_CERTFILE",), "/certs/ca.crt", None, None),
-    ("HUB_HOST", "hub hostname", ("HUB_HOST",), "ap-mini.local", None, None),
+    ("HUB_HOST", "hub hostname", ("HUB_HOST",), "hub.local", None, None),
     ("HUB_IP", "hub address", ("HUB_IP",), "192.168.1.10", None, None),
     ("BOARD_HOST", "board hostname", ("BOARD_HOST",), "esp32-panel.local", None, None),
     ("BOARD_IP", "board address", ("BOARD_IP",), "192.168.1.20", None, None),

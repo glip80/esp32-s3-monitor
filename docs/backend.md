@@ -21,11 +21,12 @@ ESP32-S3 panel ── HTTPS 8097 (BACKEND_TOKEN) ──┐
 panel-hub ── HTTPS 443 (PANEL_TOKEN, local CA) ── board /api/metrics, /update
 ```
 
-The board half of that diagram arrives with the companion firmware plan. This
-branch's firmware still serves plain HTTP on `CONFIG_MONITOR_HTTP_PORT`, has no
-`MONITOR_PANEL_TOKEN`, and does not read `main/net/certs/`; until that plan
-lands, the hub's board poll and OTA report offline and `PANEL_BASE_URL` /
-`CA_CERTFILE` are not usable.
+The board half of that diagram is shipped: the firmware serves HTTPS on 443
+with the leaf in `main/net/certs/`, requires `X-Panel-Token` on `/api/metrics`
+and `/update`, and reads that token from NVS. The hub's board poll and OTA work
+against `PANEL_BASE_URL` / `CA_CERTFILE`. See
+[Security and opt-in hardware hardening](security.md) for credential rotation
+and the opt-in hardware features.
 
 The hub is stateless apart from process caches and one SQLite file
 (`/data/ai.sqlite3`, the eight-turn chat transcript). A restart is always safe:
@@ -185,21 +186,21 @@ CA, and no certificate is committed.
 
 | File | Mode | Purpose |
 |---|---|---|
-| `backend/certs/ca.crt` | 644 | Public trust anchor; mounted into the hub. The companion firmware plan copies it into the board build. |
+| `backend/certs/ca.crt` | 644 | Public trust anchor; mounted into the hub and copied into the board build. |
 | `backend/certs/ca.key` | 600 | CA private key. **Never mounted into the container.** |
 | `backend/certs/hub.crt` | 644 | Hub leaf, mounted at `/certs/hub.crt`. |
 | `backend/certs/hub.key` | 600 | Hub key, mounted at `/certs/hub.key`. |
-| `backend/certs/board.crt` | 644 | Board leaf, copied into the firmware bundle by the companion plan. |
-| `backend/certs/board.key` | 600 | Board key, copied into the firmware bundle by the companion plan. |
-| `main/net/certs/ca.crt` | 644 | Generated for the companion firmware plan; this branch does not read it. |
-| `main/net/certs/board.crt`, `board.key` | 644 / 600 | Board identity for the companion firmware plan. |
+| `backend/certs/board.crt` | 644 | Board leaf, copied into the firmware bundle. |
+| `backend/certs/board.key` | 600 | Board key, copied into the firmware bundle. |
+| `main/net/certs/ca.crt` | 644 | CA copy bundled into the firmware so the board can present a trusted chain. |
+| `main/net/certs/board.crt`, `board.key` | 644 / 600 | Board identity bundled into the firmware and served by its HTTPS listener. |
 
 Defaults:
 
 | Certificate | Subject / SANs | Validity |
 |---|---|---|
 | CA | `panel-hub local CA`, `CA:TRUE, pathlen:0` | 3650 days |
-| Hub | `CN=ap-mini.local`, DNS `ap-mini.local`, IP `192.168.1.10` | 825 days |
+| Hub | `CN=hub.local`, DNS `hub.local`, IP `192.168.1.10` | 825 days |
 | Board | `CN=esp32-panel.local`, DNS `esp32-panel.local`, IP `192.168.1.20` | 3650 days |
 
 `HUB_HOST`, `HUB_IP`, `BOARD_HOST` and `BOARD_IP` in `backend/.env` (or the
@@ -235,22 +236,22 @@ and is never part of the image or a mount.
 ### Client trust
 
 Browsers and `curl` must trust `backend/certs/ca.crt`, otherwise
-`https://ap-mini.local:8097` fails certificate verification even though the hub
+`https://hub.local:8097` fails certificate verification even though the hub
 is healthy:
 
 ```sh
-curl --cacert backend/certs/ca.crt https://ap-mini.local:8097/healthz
+curl --cacert backend/certs/ca.crt https://hub.local:8097/healthz
 ```
 
 A browser needs the CA imported into the macOS login keychain (or the browser's
-own store) and marked trusted for SSL. When the companion firmware plan lands,
-the panel bundles `main/net/certs/ca.crt` at build time and pins the local CA;
-this branch's firmware does not read that directory.
+own store) and marked trusted for SSL. The panel bundles
+`main/net/certs/ca.crt` at build time and pins the local CA.
 
 The hub reaches the board at `PANEL_BASE_URL=https://192.168.1.20`, the IP SAN,
-because Docker Desktop's resolver does not reliably answer `esp32-panel.local`,
-once the companion firmware plan gives the board an HTTPS server.
-`esptool`/mDNS names are for humans; the hub uses the reserved address.
+because Docker Desktop's resolver does not reliably answer `esp32-panel.local`.
+`esptool`/mDNS names are for humans; the hub uses the reserved address. The
+board requires the matching panel token in `X-Panel-Token`; see
+[Security and opt-in hardware hardening](security.md).
 
 ### Rotation
 
@@ -262,14 +263,12 @@ not a rolling one:
 2. `make certs ARGS=--force` (or `tools/certs.sh --force`). It rewrites
    `backend/certs/` and `main/net/certs/`.
 3. `make backend-up` (rebuild/restart) so uvicorn loads the new hub leaf.
-4. Once the companion firmware plan lands, rebuild and reflash the firmware so
-   it bundles the new `main/net/certs/` files. A board still serving its old leaf
-   is no longer trusted by the hub, and a board still bundling the old CA no
-   longer trusts the hub's leaf. (There is no board HTTPS server to rotate on
-   this branch.)
+4. Rebuild and reflash the firmware so it bundles the new `main/net/certs/`
+   files. A board still serving its old leaf is no longer trusted by the hub,
+   and a board still bundling the old CA no longer trusts the hub's leaf.
 5. Import the new `backend/certs/ca.crt` into the browser/macOS trust store and
    remove the old anchor.
-6. Verify: `curl --cacert backend/certs/ca.crt https://ap-mini.local:8097/healthz`
+6. Verify: `curl --cacert backend/certs/ca.crt https://hub.local:8097/healthz`
    and check `make backend-state` for a healthy container; the panel's board
    status should show `online: true`.
 
@@ -305,9 +304,9 @@ committed template.
 | `AI_MAX_TOKENS` | `120` | Reply budget. |
 | `AI_TEMPERATURE` | `0.7` | Sampling temperature. |
 | `PANEL_BASE_URL` | `https://192.168.1.20` | Board HTTPS base URL. Must be `https://`. |
-| `PANEL_TOKEN` | generated | Board's shared token, sent as `X-Panel-Token` once the firmware plan lands. **Secret.** |
+| `PANEL_TOKEN` | generated | Board's shared token, sent as `X-Panel-Token`; must match `secret panel-token <value>` on the board. **Secret.** |
 | `CA_CERTFILE` | `/certs/ca.crt` | CA bundle used to verify the board. Compose-pinned. |
-| `HUB_HOST` / `HUB_IP` | `ap-mini.local` / `192.168.1.10` | Hub SANs read by `make certs`. |
+| `HUB_HOST` / `HUB_IP` | `hub.local` / `192.168.1.10` | Hub SANs read by `make certs`. |
 | `BOARD_HOST` / `BOARD_IP` | `esp32-panel.local` / `192.168.1.20` | Board SANs read by `make certs`. |
 | `WEATHER_ENABLED` | `true` | Set `false` to stop all Open-Meteo egress. |
 | `WEATHER_LAT` / `WEATHER_LON` | `0.0000` / `0.0000` | Weather location. |
@@ -333,9 +332,9 @@ message names the character, never the value.
 
 ## Failure modes
 
-Until the companion firmware plan lands, the board rows below are expected:
-there is no HTTPS server or `PANEL_TOKEN` on the board yet, so the hub reports
-it offline and `POST /api/v1/device/ota` cannot reach it.
+The board rows below assume the board is online on 443 and holds the same token
+as the hub's `PANEL_TOKEN`. A rotated or missing board token shows up as
+`board token wrong` rather than `board unreachable`.
 
 | Failure | What the panel sees | What to check |
 |---|---|---|
@@ -369,18 +368,17 @@ make backend-test          # the pytest suite; no certs, board or network needed
 make backend-up            # build the image, start on 8097
 make backend-state         # docker compose ps: wait for healthy
 curl --cacert backend/certs/ca.crt \
-  --resolve ap-mini.local:8097:127.0.0.1 https://ap-mini.local:8097/healthz
+  --resolve hub.local:8097:127.0.0.1 https://hub.local:8097/healthz
 ```
 
 Expected: `{"ok":true,"sources":{}}`. The `--resolve` is only for a machine
-where `ap-mini.local` does not resolve to the hub; it does not change the
+where `hub.local` does not resolve to the hub; it does not change the
 certificate that is checked.
 
-Flash the board with `main/net/certs/` in the build and configure its HTTPS
-server with `board.crt`/`board.key` and `PANEL_TOKEN` **once the companion
-firmware plan lands**. Until then this branch's firmware is plain HTTP, has no
-`MONITOR_PANEL_TOKEN`, and does not read `main/net/certs/`, so the hub's board
-poll/OTA report offline and `PANEL_BASE_URL`/`CA_CERTFILE` are not usable.
+Flash the board with `main/net/certs/` in the build. Set its token on the
+console with `secret panel-token <value>` (or `make provision-board PORT=...`)
+and set the same value as the hub's `PANEL_TOKEN`. The board then answers
+`GET /api/metrics` over HTTPS and accepts OTA pushes from the hub.
 
 ### Daily checks
 
@@ -395,9 +393,9 @@ An authenticated state read (the token is read from the file, not echoed):
 ```sh
 token=$(sed -n 's/^BACKEND_TOKEN=//p' backend/.env)
 curl --cacert backend/certs/ca.crt \
-  --resolve ap-mini.local:8097:127.0.0.1 \
+  --resolve hub.local:8097:127.0.0.1 \
   -H "Authorization: Bearer $token" \
-  https://ap-mini.local:8097/api/v1/state
+  https://hub.local:8097/api/v1/state
 ```
 
 `/healthz` is public and proves only that uvicorn is alive; the state and mac
@@ -417,11 +415,11 @@ deletes the SQLite transcript; only do that when the chat history should go.
 
 ```sh
 curl --cacert backend/certs/ca.crt \
-  --resolve ap-mini.local:8097:127.0.0.1 \
+  --resolve hub.local:8097:127.0.0.1 \
   -H "Authorization: Bearer $token" \
   -H "Content-Type: application/octet-stream" \
   --data-binary @build/esp32-s3-monitor.bin \
-  https://ap-mini.local:8097/api/v1/device/ota
+  https://hub.local:8097/api/v1/device/ota
 ```
 
 The request stays open for the upload plus up to 60 s of boot verification

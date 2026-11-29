@@ -35,7 +35,7 @@ help:
 	@echo "make certs-dev      mint a 30-day set in backend/certs-dev, never trusted by the firmware"
 	@echo "make backend-test   run the hub pytest suite"
 	@echo "make backend-provision write backend/.env from the secrets file (mode 600)"
-	@echo "make backend-up     build and start the hub on https://ap-mini.local:8097"
+	@echo "make backend-up     build and start the hub on https://hub.local:8097"
 	@echo "make backend-state  show the hub container's health"
 	@echo "make backend-logs   follow the hub container's log"
 	@echo "make backend-down   stop the hub container (the /data volume stays)"
