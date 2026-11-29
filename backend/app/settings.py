@@ -29,11 +29,11 @@ class Settings(BaseSettings):
     panel_token: str = ""
     ca_certfile: str = ""
     weather_enabled: bool = True
-    weather_lat: float = 32.1663
-    weather_lon: float = 34.8433
-    weather_label: str = "HERZLIYA"
-    weather_tz: str = "Asia/Jerusalem"
-    monitor_tz: str = "Asia/Jerusalem"
+    weather_lat: float = 0.0000
+    weather_lon: float = 0.0000
+    weather_label: str = "HOME"
+    weather_tz: str = "UTC0"
+    monitor_tz: str = "UTC0"
 
     @field_validator("backend_token")
     @classmethod

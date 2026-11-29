@@ -14,7 +14,7 @@ LVGL 9.
 
 ## What it does
 
-- Five tabs on the 800×480 panel. **Dashboard** is a 2×3 grid: the Herzliya
+- Five tabs on the 800×480 panel. **Dashboard** is a 2×3 grid: the HOME
   weather and the Wi-Fi signal, then four cards that summarise feeds the panel
   already polls — cameras, home devices, the Mac and the assistant. **Devices**
   is a grid of square tiles, one per Home Assistant device: the active half is
@@ -64,7 +64,7 @@ row reads `TAP TO OPEN`.
   up to three active names, comma-separated and clipped with dots; `HA OFFLINE`
   when the states feed is stale, `ALL QUIET` when nothing is active.
 - **MAC** — CPU percent beside `% CPU`, with `GPU 22%  MEM 54%` underneath. The
-  card label is the Mac's host name uppercased (`AP-MINI`) while it fits,
+  card label is the Mac's host name uppercased (`HOME-MAC`) while it fits,
   otherwise `MAC`; a poller with no fresh sample gives `--` / `NO MAC FEED`.
 - **AI** — one state word at the card's large size: `READY`, `READY?`
   (configured, but no successful turn yet), `THINKING`, `STREAM`, `ERROR` or
@@ -112,7 +112,7 @@ curl --cacert backend/certs/ca.crt https://ap-mini.local:8097/healthz
 - The hub is HTTPS only. Import `backend/certs/ca.crt` into the Mac/browser
   trust store (or pass `--cacert` to `curl`); the firmware **will** bundle its
   own copy from `main/net/certs/ca.crt`, added by the companion firmware plan.
-- The board's HTTPS URL is `https://192.168.68.123` (the certificate's IP SAN),
+- The board's HTTPS URL is `https://192.168.1.x` (the certificate's IP SAN),
   set as `PANEL_BASE_URL`; `esp32-panel.local` is for browsers, not the
   container's resolver.
 - The board's HTTPS server, `PANEL_TOKEN`/`X-Panel-Token` and the
@@ -313,7 +313,7 @@ It has no Wi-Fi, no I2C and no touch input, so it needs a Kconfig-gated
 
 ## Weather
 
-Open-Meteo, no API key. Defaults to Herzliya (32.1663 N, 34.8433 E, Asia/Jerusalem),
+Open-Meteo, no API key. Defaults to HOME (0.0000 N, 0.0000 E, UTC0),
 polled every 15 minutes; a failed poll retries after 15 s instead of waiting for
 the next period, because the first attempt usually runs before Wi-Fi has an
 address.
@@ -325,9 +325,9 @@ high/low is on the detail view.
 
 | Setting | Default |
 |---|---|
-| `MONITOR_WEATHER_LAT` / `_LON` | `32.1663` / `34.8433` |
-| `MONITOR_WEATHER_LABEL` | `HERZLIYA` |
-| `MONITOR_WEATHER_TZ` | `Asia/Jerusalem` |
+| `MONITOR_WEATHER_LAT` / `_LON` | `0.0000` / `0.0000` |
+| `MONITOR_WEATHER_LABEL` | `HOME` |
+| `MONITOR_WEATHER_TZ` | `UTC0` |
 | `MONITOR_WEATHER_PERIOD_S` | `900` |
 
 The weather feed is fetched over plain HTTP: the HTTPS handshake fails against this
@@ -413,7 +413,7 @@ camera (decoded) plus the JPEG body.
 
 | Setting | Default |
 |---|---|
-| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.68.101:8099` |
+| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.1.x:8099` |
 | `MONITOR_CAM_USER` | empty — same as the dashboard `DASH_USER` |
 | `MONITOR_CAM_PASSWORD` | empty — same as `DASH_PASSWORD` |
 | `MONITOR_CAM_PERIOD_S` | `15` |
@@ -452,7 +452,7 @@ Then point the firmware at it and flash:
 
 ```sh
 # sdkconfig / make menuconfig
-CONFIG_MONITOR_MACMON_URL="http://192.168.68.101:9100/metrics.json"
+CONFIG_MONITOR_MACMON_URL="http://192.168.1.x:9100/metrics.json"
 ```
 
 The panel is a cache, not a request: sampling runs on its own tick, so the
@@ -534,7 +534,7 @@ from a terminal that does not keep a transcript.
 - `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — the first-boot seed; empty
   means the board boots offline until `wifi <ssid> [pass]` runs.
 - `MONITOR_DASHBOARD_NAME` — the name in the panel header and the web page
-  title, default `Alex's Home dashboard`.
+  title, default `Monitor`.
 - `MONITOR_REMOTE_URL` — any URL returning a JSON object, for example
   `http://192.168.1.10:9100/metrics.json`.
 - `MONITOR_REMOTE_KEY` — the numeric field to show (searched at the top level
@@ -661,7 +661,7 @@ I bsp_display: RGB panel up: 800x480, 2 frame buffer(s) in PSRAM
 I bsp_display: cleared 2 framebuffer(s) to 0x0882
 I gt911: controller at 0x5D, product id "911"
 I bsp_display: touch ready (INT=0, addr 0x5D)
-I wifi: got ip 192.168.68.123
+I wifi: got ip 192.168.1.x
 I wifi: time synchronised: 2026-11-15 10:56:52 (TZ=UTC0)
 ```
 

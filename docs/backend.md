@@ -199,8 +199,8 @@ Defaults:
 | Certificate | Subject / SANs | Validity |
 |---|---|---|
 | CA | `panel-hub local CA`, `CA:TRUE, pathlen:0` | 3650 days |
-| Hub | `CN=ap-mini.local`, DNS `ap-mini.local`, IP `192.168.68.101` | 825 days |
-| Board | `CN=esp32-panel.local`, DNS `esp32-panel.local`, IP `192.168.68.123` | 3650 days |
+| Hub | `CN=ap-mini.local`, DNS `ap-mini.local`, IP `192.168.1.10` | 825 days |
+| Board | `CN=esp32-panel.local`, DNS `esp32-panel.local`, IP `192.168.1.20` | 3650 days |
 
 `HUB_HOST`, `HUB_IP`, `BOARD_HOST` and `BOARD_IP` in `backend/.env` (or the
 environment) change those SANs. An existing complete set is reused and verified;
@@ -247,7 +247,7 @@ own store) and marked trusted for SSL. When the companion firmware plan lands,
 the panel bundles `main/net/certs/ca.crt` at build time and pins the local CA;
 this branch's firmware does not read that directory.
 
-The hub reaches the board at `PANEL_BASE_URL=https://192.168.68.123`, the IP SAN,
+The hub reaches the board at `PANEL_BASE_URL=https://192.168.1.20`, the IP SAN,
 because Docker Desktop's resolver does not reliably answer `esp32-panel.local`,
 once the companion firmware plan gives the board an HTTPS server.
 `esptool`/mDNS names are for humans; the hub uses the reserved address.
@@ -304,16 +304,16 @@ committed template.
 | `AI_PERSONA` | `Pixl, the face on a 7-inch home instrument panel` | One phrase; the hub wraps it in the panel's prompt. |
 | `AI_MAX_TOKENS` | `120` | Reply budget. |
 | `AI_TEMPERATURE` | `0.7` | Sampling temperature. |
-| `PANEL_BASE_URL` | `https://192.168.68.123` | Board HTTPS base URL. Must be `https://`. |
+| `PANEL_BASE_URL` | `https://192.168.1.20` | Board HTTPS base URL. Must be `https://`. |
 | `PANEL_TOKEN` | generated | Board's shared token, sent as `X-Panel-Token` once the firmware plan lands. **Secret.** |
 | `CA_CERTFILE` | `/certs/ca.crt` | CA bundle used to verify the board. Compose-pinned. |
-| `HUB_HOST` / `HUB_IP` | `ap-mini.local` / `192.168.68.101` | Hub SANs read by `make certs`. |
-| `BOARD_HOST` / `BOARD_IP` | `esp32-panel.local` / `192.168.68.123` | Board SANs read by `make certs`. |
+| `HUB_HOST` / `HUB_IP` | `ap-mini.local` / `192.168.1.10` | Hub SANs read by `make certs`. |
+| `BOARD_HOST` / `BOARD_IP` | `esp32-panel.local` / `192.168.1.20` | Board SANs read by `make certs`. |
 | `WEATHER_ENABLED` | `true` | Set `false` to stop all Open-Meteo egress. |
-| `WEATHER_LAT` / `WEATHER_LON` | `32.1663` / `34.8433` | Weather location. |
-| `WEATHER_LABEL` | `HERZLIYA` | Label on the weather card. |
-| `WEATHER_TZ` | `Asia/Jerusalem` | Timezone for the 24 hourly values. |
-| `MONITOR_TZ` | `Asia/Jerusalem` | Clock timezone. |
+| `WEATHER_LAT` / `WEATHER_LON` | `0.0000` / `0.0000` | Weather location. |
+| `WEATHER_LABEL` | `HOME` | Label on the weather card. |
+| `WEATHER_TZ` | `UTC0` | Timezone for the 24 hourly values. |
+| `MONITOR_TZ` | `UTC0` | Clock timezone. |
 
 `AI_DB_PATH` and `CA_CERTFILE` are also set in compose's `environment:` block,
 which wins over `.env`; they are container paths, not secrets. `AI_MODEL` comes

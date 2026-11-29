@@ -153,10 +153,10 @@ image never sits in RAM.
 ```sh
 make build
 make layout-check
-curl --data-binary @build/esp32_s3_monitor.bin http://<board-ip>/update
+curl --data-binary @build/esp32_s3_monitor.bin https://<board-ip>/update
 ```
 
-or open `http://<board-ip>/` and pick the `.bin`. The board logs the slot it
+or open `https://<board-ip>/` and pick the `.bin`. The board logs the slot it
 booted from, and `GET /api/metrics` reports `version`, `partition`, the slot
 that the next update would target, and the slot size.
 
@@ -190,7 +190,7 @@ The 7C board carries two applications in the same 32 MB table: the dashboard in
 `ota_0` (1.6.0 at the time of writing) and the Hermes Gadget firmware in
 `ota_1`. Both use the layout recorded above, so switching images needs neither
 USB nor a partition-table change. The gadget checkout is
-`/Users/alex/projects/hermes-gadget-sdk`, pinned to release `v0.6.0` on branch
+`<hermes-gadget-sdk>`, pinned to release `v0.6.0` on branch
 `feat/ws-touch-lcd-7c`; its 7C build uses `partitions-ws-touch-lcd-7c.csv`, a
 byte-identical copy of this repo's `partitions.csv` scoped to that board.
 
@@ -248,10 +248,10 @@ layout (`/api/metrics` `slot_kb`) before pushing.
 
 ```sh
 source ~/.espressif/tools/activate_idf_v5.5.6.sh
-cd /Users/alex/projects/hermes-gadget-sdk/firmware/esp32
+cd <hermes-gadget-sdk>/firmware/esp32
 idf.py -B build-7c build
 od -An -tx1 -N1 build-7c/hermes_gadget.bin   # expect: e9
-curl --data-binary @build-7c/hermes_gadget.bin http://<board-ip>/update
+curl --data-binary @build-7c/hermes_gadget.bin https://<board-ip>/update
 ```
 
 To come back, invoke `gadget_action name=firmware.switch` on the gadget, then

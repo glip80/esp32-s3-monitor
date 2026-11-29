@@ -84,7 +84,7 @@ def test_env_is_600_tokens_survive_and_no_value_is_printed(
     assert mode == 0o600, oct(mode)
     for key, value in DUMMY.items():
         assert first[key] == value
-    assert first["PANEL_BASE_URL"] == "https://192.168.68.123"
+    assert first["PANEL_BASE_URL"] == "https://192.168.1.20"
     assert first["CA_CERTFILE"] == "/certs/ca.crt"
     assert first["AI_DB_PATH"] == "/data/ai.sqlite3"
     assert first["WEATHER_ENABLED"] == "true"

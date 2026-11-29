@@ -38,7 +38,7 @@ from app.sources.board import (
 )
 from app.state import app_state
 
-BASE = "https://192.168.68.123"
+BASE = "https://192.168.1.20"
 TOKEN = "panel-test-token"
 CA = "/certs/ca.crt"
 HEADERS = {"Authorization": "Bearer test-token"}
@@ -96,7 +96,7 @@ class FakeBoard:
             "partition": self.partition,
             "next_partition": "ota_1",
             "slot_kb": 4096,
-            "ip": "192.168.68.123",
+            "ip": "192.168.1.20",
             "wifi": True,
             "uptime_s": self.uptime_s,
             "temperature_c": 41.5,
@@ -104,7 +104,7 @@ class FakeBoard:
             "psram_free_kb": 4096,
             "rssi_dbm": -58,
             "remote": 0.0123,
-            "remote_host": "alex-studio",
+            "remote_host": "home-mac",
             "cam_valid": True,
             "cam_count": 2,
         }
@@ -295,7 +295,7 @@ def test_a_200_updates_every_device_field(clock):
     assert status.online is True
     assert status.version == "1.2.3"
     assert status.partition == "ota_0"
-    assert status.ip == "192.168.68.123"
+    assert status.ip == "192.168.1.20"
     assert status.heap_free_kb == 182
     assert status.psram_free_kb == 4096
     assert status.rssi_dbm == -58
@@ -390,7 +390,7 @@ def test_a_scheme_less_url_is_not_requested(clock, caplog):
 
     source = BoardSource(
         clock=clock,
-        base_url="192.168.68.123",
+        base_url="192.168.1.20",
         token=TOKEN,
         client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
@@ -709,7 +709,7 @@ def test_get_device_returns_the_last_status(clock, monkeypatch):
     assert body["online"] is True
     assert body["version"] == "1.2.3"
     assert body["partition"] == "ota_0"
-    assert body["ip"] == "192.168.68.123"
+    assert body["ip"] == "192.168.1.20"
     assert body["heap_free_kb"] == 182
     assert body["psram_free_kb"] == 4096
     assert body["rssi_dbm"] == -58

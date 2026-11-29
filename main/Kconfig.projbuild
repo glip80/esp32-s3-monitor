@@ -10,26 +10,26 @@ config MONITOR_WIFI_PASSWORD
 
 config MONITOR_DASHBOARD_NAME
     string "Dashboard name (panel header and web page)"
-    default "Alex's Home dashboard"
+    default "Monitor"
     help
         Shown in the panel header and as the browser title of the page at the
         board's IP. One value so the name is changed in exactly one place.
 
 config MONITOR_WEATHER_LAT
     string "Weather latitude"
-    default "32.1663"
+    default "0.0000"
 
 config MONITOR_WEATHER_LON
     string "Weather longitude"
-    default "34.8433"
+    default "0.0000"
 
 config MONITOR_WEATHER_LABEL
     string "Weather card label"
-    default "HERZLIYA"
+    default "HOME"
 
 config MONITOR_WEATHER_TZ
-    string "Weather timezone (IANA name)"
-    default "Asia/Jerusalem"
+    string "Weather timezone"
+    default "UTC0"
 
 config MONITOR_WEATHER_PERIOD_S
     int "Weather poll period (seconds)"
@@ -167,7 +167,7 @@ config MONITOR_CAM_URL
     default ""
     help
         Base URL of the cam-dashboard service, for example
-        http://192.168.68.101:8099 . The cameras tab polls
+        http://192.168.1.x:8099 . The cameras tab polls
         <url>/api/overview and pulls one still per online camera from
         <url>/api/frame. Leave empty to keep the cameras tab empty.
 

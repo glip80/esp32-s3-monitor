@@ -17,7 +17,7 @@
 - Only the 500 ms UI timer touches LVGL; the camera task publishes under `cam_lock`.
 - Tile state rules stay LIVE / REC / WAIT / OFFLINE, with REC only while the dashboard is online.
 - `rebuild()` must close the overlay before freeing tile pixel buffers.
-- Host verification builds against `/Users/alex/projects/esp32-s3-monitor/managed_components/lvgl__lvgl` with `make -C sim check LVGL_DIR=...` in this worktree.
+- Host verification builds against `<repo>/managed_components/lvgl__lvgl` with `make -C sim check LVGL_DIR=...` in this worktree.
 
 ## Review Focus
 
@@ -102,7 +102,7 @@ fi
 
 - [ ] **Step 3: Run the checks to confirm they fail**
 
-Run: `make -C sim check LVGL_DIR=/Users/alex/projects/esp32-s3-monitor/managed_components/lvgl__lvgl`
+Run: `make -C sim check LVGL_DIR=<repo>/managed_components/lvgl__lvgl`
 Expected: `check: FAIL - tapping a camera tile did not open a full-screen view`.
 
 - [ ] **Step 4: Add the overlay to `main/ui/ui_cameras.c`**
@@ -152,12 +152,12 @@ Wire it in:
 
 - [ ] **Step 5: Run the checks to confirm they pass**
 
-Run: `make -C sim check LVGL_DIR=/Users/alex/projects/esp32-s3-monitor/managed_components/lvgl__lvgl`
+Run: `make -C sim check LVGL_DIR=<repo>/managed_components/lvgl__lvgl`
 Expected: `check: ok - ...` including the camera-view cases, with no compiler warnings from `ui_cameras.c`.
 
 - [ ] **Step 6: Check the interaction in the window**
 
-Run: `make -C sim run LVGL_DIR=/Users/alex/projects/esp32-s3-monitor/managed_components/lvgl__lvgl`
+Run: `make -C sim run LVGL_DIR=<repo>/managed_components/lvgl__lvgl`
 Then: open CAMERAS, tap a tile, confirm the large view fills the panel and updates within 15 s; tap BACK and confirm the wall is unchanged. `q` quits.
 
 - [ ] **Step 7: Commit**

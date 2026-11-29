@@ -13,7 +13,7 @@
 ## Design
 
 - **Host:** the `hermes-agent` container already has gadget plugin `0.6.0` and Hermes `0.23.5`. Enable the platform, publish TCP 8765, pair the device.
-- **Firmware home:** a separate checkout at `/Users/alex/projects/hermes-gadget-sdk`, pinned to release `v0.6.0`. Do not modify `firmware/core`.
+- **Firmware home:** a separate checkout at `<hermes-gadget-sdk>`, pinned to release `v0.6.0`. Do not modify `firmware/core`.
 - **Board profile:** `waveshare-esp32-s3-touch-lcd-7c`, built from the SDK's `crowpanel-5.0` profile (800×480 RGB + GT911). Display and touch are existing drivers; the 0x24 expander and ES8389 codec need port work.
 - **Switch:** a serial-console command in the dashboard and an equivalent action/console command in the gadget image select the other OTA slot. No reflashing, no partition-table change.
 - **Rollback:** the dashboard already marks itself valid after the UI starts. The gadget image marks itself valid only after the WebSocket connects and the device is paired; before that, a reset lets the bootloader return to the dashboard.
@@ -46,8 +46,8 @@
 ### Task 1: Publish the gadget port and enable the platform in Docker
 
 **Files:**
-- Modify: `/Users/alex/projects/hermes-agent/docker-compose-my.yml:10-12`
-- Read: `/Users/alex/projects/hermes-agent/docker-compose-my.yml`
+- Modify: `<hermes-agent>/docker-compose-my.yml:10-12`
+- Read: `<hermes-agent>/docker-compose-my.yml`
 
 **Interfaces:**
 - Consumes: running container `hermes-agent`, image `nousresearch/hermes-agent:latest`, env `HERMES_UID=501`, `HERMES_GID=20`.
@@ -73,7 +73,7 @@ Add one line under the existing `ports:` block:
 
 Run:
 ```bash
-cd /Users/alex/projects/hermes-agent
+cd <hermes-agent>
 HERMES_UID=501 HERMES_GID=20 docker compose -f docker-compose-my.yml up -d
 ```
 Expected: `hermes-agent` is recreated; startup runs the `/opt/data` chown and takes about four minutes.
@@ -128,7 +128,7 @@ This change lives in the `hermes-agent` repo; commit only if the operator asks. 
 ### Task 2: Pin the SDK and create the 7C board skeleton
 
 **Files:**
-- Create: `/Users/alex/projects/hermes-gadget-sdk` (git clone, checkout `v0.6.0`)
+- Create: `<hermes-gadget-sdk>` (git clone, checkout `v0.6.0`)
 - Create: `firmware/esp32/boards/ws-touch-lcd-7c/sdkconfig.defaults`
 - Create: `firmware/esp32/boards/ws-touch-lcd-7c/board.json`
 - Create: `partitions.csv` (copy of this repo's file) in the SDK project root
@@ -147,8 +147,8 @@ This change lives in the `hermes-agent` repo; commit only if the operator asks. 
 
 Run:
 ```bash
-git clone https://github.com/Adolanium/hermes-gadget-sdk /Users/alex/projects/hermes-gadget-sdk
-cd /Users/alex/projects/hermes-gadget-sdk
+git clone https://github.com/Adolanium/hermes-gadget-sdk <hermes-gadget-sdk>
+cd <hermes-gadget-sdk>
 git checkout v0.6.0
 git status --short
 ```
@@ -158,8 +158,8 @@ Expected: clean checkout at tag `v0.6.0`.
 
 Run:
 ```bash
-cp /Users/alex/projects/esp32-s3-monitor/partitions.csv \
-   /Users/alex/projects/hermes-gadget-sdk/partitions.csv
+cp <repo>/partitions.csv \
+   <hermes-gadget-sdk>/partitions.csv
 ```
 Expected: identical bytes (`cmp` returns 0).
 
@@ -223,7 +223,7 @@ board_build.cmake_extra_args =
 Build locally with the installed ESP-IDF 5.5.6 (PlatformIO is not installed on this Mac):
 ```bash
 source ~/.espressif/tools/activate_idf_v5.5.6.sh
-cd /Users/alex/projects/hermes-gadget-sdk/firmware/esp32
+cd <hermes-gadget-sdk>/firmware/esp32
 idf.py -B build-7c -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ws-touch-lcd-7c/sdkconfig.defaults" set-target esp32s3 build
 python tools/check_size.py --app build-7c/hermes_gadget.bin --partitions build-7c/partition_table/partition-table.bin
 ```
@@ -232,7 +232,7 @@ Expected: build succeeds; `build-7c/hermes_gadget.bin` exists; `check_config.py`
 - [ ] **Step 8: Commit the board skeleton**
 
 ```bash
-cd /Users/alex/projects/hermes-gadget-sdk
+cd <hermes-gadget-sdk>
 git add firmware/esp32/main/Kconfig.projbuild firmware/esp32/main/board.cpp firmware/esp32/main/board.hpp \
         firmware/esp32/platformio.ini firmware/esp32/boards/ws-touch-lcd-7c \
         python/hermes_gadget/sim/runner.py partitions.csv
@@ -268,7 +268,7 @@ bool expander_begin(i2c_master_bus_handle_t bus, uint8_t addr);  // 0x24
 bool expander_write(uint8_t bit, bool level);                     // shadow latch, EXIO0..5
 }
 ```
-Implement in `firmware/esp32/main/port_expander.cpp`, porting the shadow-latch and direction-register logic from `/Users/alex/projects/esp32-s3-monitor/main/bsp/ch422g.c` (registers `0x02` direction, `0x03` output). Call it from the 7C board block: drive EXIO5 high, wait 20 ms, pulse EXIO0 low 20 ms then high 20 ms, wait 120 ms before `esp_lcd_new_rgb_panel()`.
+Implement in `firmware/esp32/main/port_expander.cpp`, porting the shadow-latch and direction-register logic from `<repo>/main/bsp/ch422g.c` (registers `0x02` direction, `0x03` output). Call it from the 7C board block: drive EXIO5 high, wait 20 ms, pulse EXIO0 low 20 ms then high 20 ms, wait 120 ms before `esp_lcd_new_rgb_panel()`.
 Expected: the panel powers on before the RGB peripheral starts; a second call does not glitch EXIO2/EXIO3.
 
 - [ ] **Step 3: Flash and check the boot log**
@@ -405,14 +405,14 @@ git commit -m "feat: add the ES8389 speaker codec for the 7C"
 ### Task 7: Dual-image switch and rollback
 
 **Files:**
-- Create: `/Users/alex/projects/esp32-s3-monitor/main/ota_switch.h`
-- Create: `/Users/alex/projects/esp32-s3-monitor/main/ota_switch.c`
-- Create: `/Users/alex/projects/esp32-s3-monitor/sim/tests/ota_switch_test.c`
-- Modify: `/Users/alex/projects/esp32-s3-monitor/sim/Makefile`
-- Modify: `/Users/alex/projects/esp32-s3-monitor/main/console.c` (add `switch`)
-- Modify: `/Users/alex/projects/esp32-s3-monitor/main/net/http_service.c` (optional `POST /switch`)
-- Modify: `/Users/alex/projects/hermes-gadget-sdk/firmware/esp32/main/main.cpp` (gadget `switch` action + mark-valid)
-- Modify: `/Users/alex/projects/hermes-gadget-sdk/firmware/esp32/main/board.cpp` (register the action)
+- Create: `<repo>/main/ota_switch.h`
+- Create: `<repo>/main/ota_switch.c`
+- Create: `<repo>/sim/tests/ota_switch_test.c`
+- Modify: `<repo>/sim/Makefile`
+- Modify: `<repo>/main/console.c` (add `switch`)
+- Modify: `<repo>/main/net/http_service.c` (optional `POST /switch`)
+- Modify: `<hermes-gadget-sdk>/firmware/esp32/main/main.cpp` (gadget `switch` action + mark-valid)
+- Modify: `<hermes-gadget-sdk>/firmware/esp32/main/board.cpp` (register the action)
 
 **Interfaces:**
 - Consumes: `esp_ota_get_running_partition()`, `esp_ota_get_boot_partition()`, `esp_ota_set_boot_partition()`, `esp_ota_mark_app_valid_cancel_rollback()`, `esp_restart()`.
@@ -468,10 +468,10 @@ Expected: reboots into the dashboard; `GET /api/metrics` reports `"partition":"o
 - [ ] **Step 7: Commit both repos**
 
 ```bash
-git -C /Users/alex/projects/esp32-s3-monitor add main/console.c main/net/http_service.c
-git -C /Users/alex/projects/esp32-s3-monitor commit -m "feat: switch OTA slot from the console"
-git -C /Users/alex/projects/hermes-gadget-sdk add firmware/esp32/main/main.cpp firmware/esp32/main/board.cpp
-git -C /Users/alex/projects/hermes-gadget-sdk commit -m "feat: add firmware switch action and pairing-gated mark-valid"
+git -C <repo> add main/console.c main/net/http_service.c
+git -C <repo> commit -m "feat: switch OTA slot from the console"
+git -C <hermes-gadget-sdk> add firmware/esp32/main/main.cpp firmware/esp32/main/board.cpp
+git -C <hermes-gadget-sdk> commit -m "feat: add firmware switch action and pairing-gated mark-valid"
 ```
 
 ---
@@ -479,9 +479,9 @@ git -C /Users/alex/projects/hermes-gadget-sdk commit -m "feat: add firmware swit
 ### Task 8: Pair, verify, and document
 
 **Files:**
-- Modify: `/Users/alex/projects/esp32-s3-monitor/docs/ota.md` (record the dual-image switch)
-- Modify: `/Users/alex/projects/hermes-gadget-sdk/docs/hardware.md` (7C wiring)
-- Create: `/Users/alex/projects/obsidian-docker/vault/Projects/esp32-s3-monitor.md` update (durable commands/gotchas)
+- Modify: `<repo>/docs/ota.md` (record the dual-image switch)
+- Modify: `<hermes-gadget-sdk>/docs/hardware.md` (7C wiring)
+- Create: `<obsidian-vault>/Projects/esp32-s3-monitor.md` update (durable commands/gotchas)
 
 **Interfaces:**
 - Consumes: all prior tasks.
@@ -516,10 +516,10 @@ Expected: a fresh operator can repeat the switch and rollback without reading th
 - [ ] **Step 6: Commit**
 
 ```bash
-git -C /Users/alex/projects/esp32-s3-monitor add docs/ota.md
-git -C /Users/alex/projects/esp32-s3-monitor commit -m "docs: record the dual-image switch and rollback"
-git -C /Users/alex/projects/hermes-gadget-sdk add docs/hardware.md
-git -C /Users/alex/projects/hermes-gadget-sdk commit -m "docs: describe the 7C board and audio path"
+git -C <repo> add docs/ota.md
+git -C <repo> commit -m "docs: record the dual-image switch and rollback"
+git -C <hermes-gadget-sdk> add docs/hardware.md
+git -C <hermes-gadget-sdk> commit -m "docs: describe the 7C board and audio path"
 ```
 
 ## Execution rulings

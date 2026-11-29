@@ -11,11 +11,11 @@
 #include "sdkconfig_sim.h"
 
 #ifndef CONFIG_MONITOR_DASHBOARD_NAME
-#define CONFIG_MONITOR_DASHBOARD_NAME   "Alex's Home dashboard"
+#define CONFIG_MONITOR_DASHBOARD_NAME   "Monitor"
 #endif
 
 #ifndef CONFIG_MONITOR_WEATHER_LABEL
-#define CONFIG_MONITOR_WEATHER_LABEL    "HERZLIYA"
+#define CONFIG_MONITOR_WEATHER_LABEL    "HOME"
 #endif
 
 #ifndef CONFIG_MONITOR_UI_SELFTEST
