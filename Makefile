@@ -41,7 +41,7 @@ help:
 	@echo "make sim            run the UI on the host, no flash, no board"
 	@echo "make sim-shot       render one deterministic frame to sim/build/sim-shot.ppm"
 	@echo "make sim-check      assert the simulator still renders and taps"
-	@echo "make test           all three host gates: sim-check, ai-test, audio-test"
+	@echo "make test           all four host gates: sim-check, ai-test, audio-test, console-test"
 	@echo "make erase          erase the whole flash"
 	@echo "make clean          remove build artefacts (keeps sdkconfig)"
 
@@ -87,10 +87,11 @@ sim-shot:
 sim-check:
 	@$(MAKE) -C sim check
 
-# Every host-side gate in one place. The three live in sim/Makefile because they
+# Every host-side gate in one place. The four live in sim/Makefile because they
 # link the UI and the pure parsers against the host compiler, not the board.
+# console-test includes ota_switch_test, so the switch helper is CI-protected.
 test:
-	@$(MAKE) -C sim check ai-test audio-test
+	@$(MAKE) -C sim check ai-test audio-test console-test
 
 ports:
 	@source $(ACTIVATE) >/dev/null 2>&1 && python -m serial.tools.list_ports -v || true

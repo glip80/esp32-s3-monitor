@@ -184,6 +184,82 @@ Build an image that panics before `esp_ota_mark_app_valid_cancel_rollback()`
 the bootloader revert to the previous slot after the panic. The serial log shows
 `Rollback` / `boot partition` lines from the second-stage bootloader.
 
+## Two images: dashboard and Hermes Gadget
+
+The 7C board carries two applications in the same 32 MB table: the dashboard in
+`ota_0` (1.6.0 at the time of writing) and the Hermes Gadget firmware in
+`ota_1`. Both use the layout recorded above, so switching images needs neither
+USB nor a partition-table change. The gadget checkout is
+`/Users/alex/projects/hermes-gadget-sdk`, pinned to release `v0.6.0` on branch
+`feat/ws-touch-lcd-7c`; its 7C build uses `partitions-ws-touch-lcd-7c.csv`, a
+byte-identical copy of this repo's `partitions.csv` scoped to that board.
+
+From dashboard mode, `POST /update` writes the inactive slot: the gadget image
+lands in `ota_1`, becomes the boot partition and reboots into the gadget. The
+return trip does not rewrite flash. Each image can point `otadata` at the other
+slot and restart.
+
+### Switching slots
+
+- **Dashboard image** — the serial console has a `switch` command. It resolves
+  the running `ota_X`, prints `switching to ota_Y`, sets the other slot as boot
+  and reboots. `help` lists it.
+- **Gadget image** — use the device action `gadget_action name=firmware.switch`
+  (through Hermes or the gateway). It returns `{"slot":"ota_0"}` and schedules
+  the restart after the result has left over the WebSocket. On the gadget this
+  device action is the only switch path; the serial `switch` command belongs to
+  the dashboard image alone.
+
+The dashboard's serial `switch` command and the gadget's `firmware.switch`
+action each check the candidate before making it bootable: both read the first
+byte and require the ESP-IDF app descriptor `0xE9`. The dashboard additionally
+resolves the slot by partition subtype and label so it cannot select a non-OTA
+slot; the gadget-side check lives in the SDK checkout, not in this repository's
+diff. A blank or unwritten slot is reported as an error and the board stays on
+the running image. The choice is stored in `otadata`, so a power cycle boots
+the last selected slot.
+
+### Pairing-gated rollback
+
+`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` is set in both images. An image
+installed over OTA boots as `ESP_OTA_IMG_PENDING_VERIFY` and must call
+`esp_ota_mark_app_valid_cancel_rollback()` before the bootloader will keep it
+after a reset.
+
+The dashboard marks itself valid once the UI is up. The gadget marks itself
+valid only when it is **online and paired**; the check is deliberately
+independent of display, expander and codec bring-up. The core's early confirm
+from `welcome` is gated off by `EspUpdater::allow_confirm()` until the app task
+opens it, so receiving a welcome while still unpaired cannot cancel the
+rollback timer too soon. Success logs `OTA image marked valid`. A gadget image
+that crashes, hangs, or is reset before pairing stays `PENDING_VERIFY` and the
+bootloader returns to the previous slot on the next reset, logging `Rollback`
+and `boot partition` lines.
+
+### Only app images go to `/update`
+
+`POST /update` accepts a raw ESP-IDF **application image**. For the gadget that
+is `firmware/esp32/build-7c/hermes_gadget.bin` from the SDK checkout; its first
+byte is `0xE9`. Never push a merged/full-flash image: one produced by
+`idf.py merge-bin` carries the bootloader and partition table and would
+overwrite the resident dashboard's slots and layout. The dashboard writes
+wherever the flashed table says the inactive slot is, so verify the live
+layout (`/api/metrics` `slot_kb`) before pushing.
+
+```sh
+source ~/.espressif/tools/activate_idf_v5.5.6.sh
+cd /Users/alex/projects/hermes-gadget-sdk/firmware/esp32
+idf.py -B build-7c build
+od -An -tx1 -N1 build-7c/hermes_gadget.bin   # expect: e9
+curl --data-binary @build-7c/hermes_gadget.bin http://<board-ip>/update
+```
+
+To come back, invoke `gadget_action name=firmware.switch` on the gadget, then
+check `GET /api/metrics` for `"partition":"ota_0"`. The dashboard's serial
+`switch` performs the same step from the other side. A USB flash of the gadget
+image writes it at `0x20000` (`ota_0`) and **overwrites the dashboard slot**;
+reserve that for recovery, not for the switch test.
+
 ## Security
 
 There is no authentication: anyone on the LAN can read the values and flash the

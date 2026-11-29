@@ -15,3 +15,4 @@ backend/certs-dev/
 main/net/certs/
 main/net/certs-dev/
 __pycache__/
+.superpowers/

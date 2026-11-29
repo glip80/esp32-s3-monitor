@@ -21,11 +21,13 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_partition.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "monitor_wifi.h"
 #include "nvs_flash.h"
+#include "ota_switch.h"
 #include "wifi_creds.h"
 
 #if defined(CONFIG_MONITOR_REPL_USB_JTAG)
@@ -218,6 +220,79 @@ static void cmd_reboot(void)
     esp_restart();
 }
 
+/* One mapping for both directions: running label -> slot and target slot ->
+   label/subtype. Keeping them together stops the two lookups from disagreeing. */
+static const struct {
+    const char *label;
+    esp_partition_subtype_t subtype;
+} ota_slots[] = {
+    { "ota_0", ESP_PARTITION_SUBTYPE_APP_OTA_0 },
+    { "ota_1", ESP_PARTITION_SUBTYPE_APP_OTA_1 },
+};
+
+/* Boot the other OTA slot. The running slot is a number, but the partition is
+   looked up by both subtype and label so a table with unexpected app partitions
+   cannot make this switch into something that is not an OTA slot. */
+static void cmd_switch(int argc, char *argv[])
+{
+    (void)argv;
+    if (argc != 1) {
+        console_printf("usage: switch (no arguments)\r\n");
+        return;
+    }
+
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    int slot = -1;
+    if (running != NULL) {
+        for (size_t i = 0; i < sizeof(ota_slots) / sizeof(ota_slots[0]); i++) {
+            if (strcmp(running->label, ota_slots[i].label) == 0) {
+                slot = (int)i;
+                break;
+            }
+        }
+    }
+
+    const int target_slot = ota_other_slot(slot);
+    if (target_slot < 0) {
+        console_printf("error: running image is not in an OTA slot; nothing to switch to\r\n");
+        return;
+    }
+
+    /* ota_other_slot() returns only 0 or 1 here, so this index is in range. */
+    const char *label = ota_slots[target_slot].label;
+    const esp_partition_t *target = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ota_slots[target_slot].subtype, label);
+    if (target == NULL) {
+        console_printf("error: %s partition not found; nothing to switch to\r\n", label);
+        return;
+    }
+
+    /* find_first() also succeeds for a present but unwritten slot. Read the
+       app descriptor before set-boot so an empty target fails safely here. */
+    uint8_t first_byte = 0;
+    const esp_err_t read_err = esp_partition_read(target, 0, &first_byte, 1);
+    if (read_err != ESP_OK) {
+        console_printf("error: read %s partition: %s; nothing to switch to\r\n",
+                       label, esp_err_to_name(read_err));
+        return;
+    }
+    if (!ota_is_app_image_magic(first_byte)) {
+        console_printf("error: %s has no app image (magic 0x%02x); nothing to switch to\r\n",
+                       label, first_byte);
+        return;
+    }
+
+    const esp_err_t err = esp_ota_set_boot_partition(target);
+    if (err != ESP_OK) {
+        console_printf("error: set boot partition: %s\r\n", esp_err_to_name(err));
+        return;
+    }
+    console_printf("switching to %s\r\n", label);
+    /* Let the line leave the FIFO before esp_restart() drains it away. */
+    vTaskDelay(pdMS_TO_TICKS(50));
+    esp_restart();
+}
+
 static void cmd_factory_reset(int argc, char *argv[])
 {
     if (argc < 2 || strcmp(argv[1], "yes") != 0) {
@@ -241,6 +316,7 @@ static void print_help(void)
     console_printf("status              firmware, wifi, heap and slot in one line\r\n");
     console_printf("heap                internal free, largest block, psram free, console stack\r\n");
     console_printf("reboot              restart the board\r\n");
+    console_printf("switch              boot the other OTA slot and restart (no arguments)\r\n");
     console_printf("factory-reset yes   erase NVS and restart (the sdkconfig Wi-Fi seed applies again)\r\n");
     console_printf("help                this list\r\n");
 }
@@ -261,6 +337,8 @@ static void handle_line(char *line)
         print_heap();
     } else if (strcmp(argv[0], "reboot") == 0) {
         cmd_reboot();
+    } else if (strcmp(argv[0], "switch") == 0) {
+        cmd_switch(argc, argv);
     } else if (strcmp(argv[0], "factory-reset") == 0) {
         cmd_factory_reset(argc, argv);
     } else if (strcmp(argv[0], "help") == 0) {
