@@ -337,10 +337,10 @@ static const char PAGE_BODY[] =
 
 static esp_err_t index_get(httpd_req_t *req)
 {
-    if (!require_panel_token(req)) {
-        return ESP_FAIL;
-    }
-
+    /* Anonymous by design: this is only the static shell (markup, style and the
+       script that asks for the token). The browser must be able to load it
+       before it can send X-Panel-Token. No values, addresses or credentials go
+       out here; /api/metrics and /update stay behind require_panel_token(). */
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 

@@ -158,15 +158,16 @@ curl --cacert backend/certs/ca.crt \
   --data-binary @build/esp32_s3_monitor.bin https://<board-ip>/update
 ```
 
-or open `https://<board-ip>/` and pick the `.bin` — the page prompts for the
-token on first load. The board logs the slot it booted from, and `GET /api/metrics`
-reports `version`, `partition`, the slot that the next update would target, and
-the slot size.
+or open `https://<board-ip>/` — the page is an anonymous static shell with no
+values or credentials in it, and prompts for the panel token on first load. The
+board logs the slot it booted from, and `GET /api/metrics` reports `version`,
+`partition`, the slot that the next update would target, and the slot size.
 
-The board presents a leaf signed by the local CA and requires the panel token
-(generated on the hub) on every route, so pass `--cacert` and the header. The
-same applies to `GET /api/metrics`; the browser page keeps the token in
-`sessionStorage` only.
+The board presents a leaf signed by the local CA. `GET /api/metrics` and
+`POST /update` require the panel token (generated on the hub), so pass `--cacert`
+and the header; the browser page sends it on both requests and keeps it in
+`sessionStorage` only. `GET /` itself is ungated so a first-time browser can
+load the shell and enter the token.
 
 ## Hub compatibility
 
