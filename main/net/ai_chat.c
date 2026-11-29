@@ -40,6 +40,11 @@ typedef struct {
     char system[384];
 } ai_ctx_t;
 
+/* Same invariant as the HA and camera header buffers: a shrink here must fail
+   the build rather than silently truncate a full-length NVS key. */
+_Static_assert(sizeof(((ai_ctx_t *)0)->auth) >= 255 + sizeof("Bearer "),
+               "ai auth buffer must hold a full-length NVS key");
+
 static ai_ctx_t s_ctx;
 static ai_view_t *s_view;      /* PSRAM: the UI reads this under s_lock */
 static ai_message_t *s_queue;  /* PSRAM: prompts waiting for the task   */

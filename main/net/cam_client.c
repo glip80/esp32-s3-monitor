@@ -42,7 +42,15 @@ static bool s_started;
 static SemaphoreHandle_t s_lock;
 
 static char s_base[192];
-static char s_auth[192];
+static char s_auth[sizeof("Basic ") + CAM_AUTH_ENC_MAX];
+/* The header destination must match the enlarged base64 scratch buffer: the old
+   192-byte buffer capped the pair at ~138 raw bytes even though NVS accepts 255. */
+_Static_assert(CAM_AUTH_RAW_MAX >= 2 * 255 + 2,
+               "cam raw buffer must hold two full-length NVS credentials");
+_Static_assert(CAM_AUTH_ENC_MAX >= 4 * ((CAM_AUTH_RAW_MAX + 2) / 3),
+               "cam base64 buffer must hold the full raw pair");
+_Static_assert(sizeof(s_auth) >= sizeof("Basic ") + CAM_AUTH_ENC_MAX,
+               "cam auth buffer must hold the full base64 pair");
 static response_t s_overview;
 static uint8_t *s_jpeg;
 static size_t s_jpeg_len;

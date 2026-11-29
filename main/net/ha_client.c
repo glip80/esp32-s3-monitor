@@ -42,9 +42,14 @@ typedef struct {
     response_t resp;
     char base[192]; /*!< MONITOR_HA_URL without the trailing slash    */
     char url[224];  /*!< base + /api/states                          */
-    char auth[224];
+    char auth[APP_CRED_MAX_LEN + sizeof("Bearer ")];
     ha_device_t *scratch; /*!< parse target, swapped in under the lock */
 } task_ctx_t;
+
+/* The header must hold the longest token the console/NVS pipeline accepts, or
+   a valid 217-255 byte token would be read and then rejected at request time. */
+_Static_assert(sizeof(((task_ctx_t *)0)->auth) >= 255 + sizeof("Bearer "),
+               "ha auth buffer must hold a full-length NVS token");
 
 static task_ctx_t s_ctx;
 static ha_device_t s_devices[HA_MAX_DEVICES];
