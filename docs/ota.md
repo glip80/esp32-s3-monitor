@@ -206,13 +206,18 @@ slot and restart.
   and reboots. `help` lists it.
 - **Gadget image** — use the device action `gadget_action name=firmware.switch`
   (through Hermes or the gateway). It returns `{"slot":"ota_0"}` and schedules
-  the restart after the result has left over the WebSocket. The gadget has no
-  serial `switch` command; the dashboard does.
+  the restart after the result has left over the WebSocket. On the gadget this
+  device action is the only switch path; the serial `switch` command belongs to
+  the dashboard image alone.
 
-Both paths check the candidate partition first: it must exist, be readable and
-start with the ESP-IDF app descriptor `0xE9`. A blank or unwritten slot is
-reported as an error and the board stays on the running image. The choice is
-stored in `otadata`, so a power cycle boots the last selected slot.
+The dashboard's serial `switch` command and the gadget's `firmware.switch`
+action each check the candidate before making it bootable: both read the first
+byte and require the ESP-IDF app descriptor `0xE9`. The dashboard additionally
+resolves the slot by partition subtype and label so it cannot select a non-OTA
+slot; the gadget-side check lives in the SDK checkout, not in this repository's
+diff. A blank or unwritten slot is reported as an error and the board stays on
+the running image. The choice is stored in `otadata`, so a power cycle boots
+the last selected slot.
 
 ### Pairing-gated rollback
 

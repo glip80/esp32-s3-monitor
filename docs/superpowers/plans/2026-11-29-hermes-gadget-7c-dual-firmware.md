@@ -521,3 +521,61 @@ git -C /Users/alex/projects/esp32-s3-monitor commit -m "docs: record the dual-im
 git -C /Users/alex/projects/hermes-gadget-sdk add docs/hardware.md
 git -C /Users/alex/projects/hermes-gadget-sdk commit -m "docs: describe the 7C board and audio path"
 ```
+
+## Execution rulings
+
+These rulings were made during the SDD run and lived only in the git-ignored
+ledger at `.superpowers/sdd/2026-11-29-hermes-gadget-7c-dual-firmware/progress.md`.
+They are copied here so a fresh clone keeps them. The ledger itself is unchanged.
+
+### Execution layout
+
+Execute in place across three checkouts (`esp32-s3-monitor`, `hermes-agent`, and
+a new `hermes-gadget-sdk` clone). One worktree cannot hold a cross-repo plan, and
+Tasks 3–8 need the physical board and the Docker host. Cost if wrong: edits land
+on `main` in two repos; recoverable with `git revert`.
+
+### Hardware and flashing boundaries
+
+- Tasks 3–8 end at a hardware or container checkpoint the operator performs. The
+  implementer writes code and host-side scripts; the operator flashes, pairs, and
+  confirms serial output.
+- For Tasks 3–6, do **not** flash by USB: `idf.py flash` rewrites the bootloader
+  and partition table across both slots and would destroy the resident dashboard.
+  Implementers build and simulate only. The gadget app image is pushed into
+  `ota_1` through the dashboard's `POST /update` in Task 7.
+- On-device display, touch, mic and speaker checks are operator hardware steps,
+  recorded in each task report. Agents run neither USB flashing nor OTA pushes.
+
+### Parked: IDF 5.5.6 vs 6.1 mbedtls test mismatch
+
+`test_every_board_trusts_a_chain_at_any_bundled_root` is red because the 7C
+defaults disable `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY`, which
+IDF 5.5.6 does not define while the SDK targets IDF 6.1. The finding is real but
+caused by the plan-mandated 5.5.6 toolchain; fixing it requires changes to SDK
+tooling/Kconfig outside this plan. Parked for final review and for an upstream
+build with IDF 6.1. Related deferred minor: the cross-signed verify `is not set`
+line is inert on 5.5.6 but relevant after an upgrade.
+
+### Deferred SDK minors
+
+Carried from the ledger; none is fixed by this plan.
+
+- Task 2: I2C 400 kHz vs the reference 100 kHz for expander/GT911 behind the
+  ribbon; simulator `BOARDS` entry only `py_compile`-checked, not imported at
+  runtime.
+- Task 3: expander register map needs a hardware sanity check; backlight is
+  binary on the 7C; ready-screen screenshot not reached; shadow-latch not
+  unit-tested; duplicate `expander_write` name in two namespaces; CTP_RST is a
+  no-op if RGB init fails.
+- Task 4: duplicate address log; `0x14` chosen when both addresses answer;
+  string-based source guard; 400 kHz bus vs 100 kHz device comment; arithmetic
+  typo in the report.
+- Task 5: redundant `vad_min_rms = 500` reassertion.
+- Task 6: PA missing when `expander_begin` fails; mutex leak on the error path;
+  ES8389 address/mute assumptions; audible checks not run.
+- Task 7: SDK source guard hard-fails without a sibling dashboard checkout
+  instead of skipping; SDK `xTaskCreate` return ignored; `ota_confirm_attempted`
+  set before the mark succeeds; inaccurate "both partitions carry this firmware"
+  comment; RED evidence wording. (The Task 7 `sim/Makefile` `console-test` minor
+  was a dashboard item and is fixed in this final-review wave.)

@@ -220,18 +220,35 @@ static void cmd_reboot(void)
     esp_restart();
 }
 
+/* One mapping for both directions: running label -> slot and target slot ->
+   label/subtype. Keeping them together stops the two lookups from disagreeing. */
+static const struct {
+    const char *label;
+    esp_partition_subtype_t subtype;
+} ota_slots[] = {
+    { "ota_0", ESP_PARTITION_SUBTYPE_APP_OTA_0 },
+    { "ota_1", ESP_PARTITION_SUBTYPE_APP_OTA_1 },
+};
+
 /* Boot the other OTA slot. The running slot is a number, but the partition is
    looked up by both subtype and label so a table with unexpected app partitions
    cannot make this switch into something that is not an OTA slot. */
-static void cmd_switch(void)
+static void cmd_switch(int argc, char *argv[])
 {
+    (void)argv;
+    if (argc != 1) {
+        console_printf("usage: switch (no arguments)\r\n");
+        return;
+    }
+
     const esp_partition_t *running = esp_ota_get_running_partition();
     int slot = -1;
     if (running != NULL) {
-        if (strcmp(running->label, "ota_0") == 0) {
-            slot = 0;
-        } else if (strcmp(running->label, "ota_1") == 0) {
-            slot = 1;
+        for (size_t i = 0; i < sizeof(ota_slots) / sizeof(ota_slots[0]); i++) {
+            if (strcmp(running->label, ota_slots[i].label) == 0) {
+                slot = (int)i;
+                break;
+            }
         }
     }
 
@@ -241,10 +258,10 @@ static void cmd_switch(void)
         return;
     }
 
-    const char *label = target_slot == 0 ? "ota_0" : "ota_1";
-    const esp_partition_subtype_t subtype =
-        (esp_partition_subtype_t)(ESP_PARTITION_SUBTYPE_APP_OTA_0 + target_slot);
-    const esp_partition_t *target = esp_partition_find_first(ESP_PARTITION_TYPE_APP, subtype, label);
+    /* ota_other_slot() returns only 0 or 1 here, so this index is in range. */
+    const char *label = ota_slots[target_slot].label;
+    const esp_partition_t *target = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ota_slots[target_slot].subtype, label);
     if (target == NULL) {
         console_printf("error: %s partition not found; nothing to switch to\r\n", label);
         return;
@@ -299,7 +316,7 @@ static void print_help(void)
     console_printf("status              firmware, wifi, heap and slot in one line\r\n");
     console_printf("heap                internal free, largest block, psram free, console stack\r\n");
     console_printf("reboot              restart the board\r\n");
-    console_printf("switch              boot the other OTA slot and restart\r\n");
+    console_printf("switch              boot the other OTA slot and restart (no arguments)\r\n");
     console_printf("factory-reset yes   erase NVS and restart (the sdkconfig Wi-Fi seed applies again)\r\n");
     console_printf("help                this list\r\n");
 }
@@ -321,7 +338,7 @@ static void handle_line(char *line)
     } else if (strcmp(argv[0], "reboot") == 0) {
         cmd_reboot();
     } else if (strcmp(argv[0], "switch") == 0) {
-        cmd_switch();
+        cmd_switch(argc, argv);
     } else if (strcmp(argv[0], "factory-reset") == 0) {
         cmd_factory_reset(argc, argv);
     } else if (strcmp(argv[0], "help") == 0) {

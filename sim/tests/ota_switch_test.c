@@ -6,6 +6,8 @@ int main(void) {
     assert(ota_other_slot(0) == 1);
     assert(ota_other_slot(1) == 0);
     assert(ota_other_slot(2) == -1);
+    assert(ota_other_slot(-1) == -1);
+    assert(ota_other_slot(-2) == -1);
 
     /* Only the ESP-IDF app descriptor byte may be switched to. A blank or
        unwritten OTA slot reads 0xFF and must be rejected instead of rebooted. */

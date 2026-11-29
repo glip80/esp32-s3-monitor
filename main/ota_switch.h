@@ -12,8 +12,9 @@
 int ota_other_slot(int running_slot);
 
 /* ESP-IDF application images start with the 0xE9 app descriptor byte. A blank
- * or unwritten OTA slot reads 0xFF, so a switch target must be proven to hold
- * an app image before it is made bootable. */
+ * or unwritten OTA slot reads 0xFF, so check this descriptor byte before making
+ * a slot bootable. This is a first-byte check only: ESP-IDF performs full image
+ * validation in esp_ota_set_boot_partition(). */
 bool ota_is_app_image_magic(uint8_t first_byte);
 
 #endif /* OTA_SWITCH_H */
