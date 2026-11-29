@@ -104,9 +104,15 @@ $(BUILD)/audio_spectrum_test: tests/audio_spectrum_test.c ../main/bsp/audio_spec
 # be proven on the host: the splitter cases are the ones a typed command
 # actually takes, and the policy cases pin what `wifi clear` means across a
 # reboot (a stored empty SSID is offline, even with an sdkconfig seed).
-console-test: $(BUILD)/console_line_test $(BUILD)/wifi_creds_test
+console-test: $(BUILD)/console_line_test $(BUILD)/wifi_creds_test $(BUILD)/ota_switch_test
 	@./$(BUILD)/console_line_test
 	@./$(BUILD)/wifi_creds_test
+	@./$(BUILD)/ota_switch_test
+
+$(BUILD)/ota_switch_test: tests/ota_switch_test.c ../main/ota_switch.c ../main/ota_switch.h
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g -Wall -Wextra -I../main -o $@ \
+	    tests/ota_switch_test.c ../main/ota_switch.c
 
 $(BUILD)/console_line_test: tests/console_line_test.c ../main/console_line.c ../main/console_line.h
 	@mkdir -p $(dir $@)

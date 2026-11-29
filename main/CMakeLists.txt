@@ -9,6 +9,7 @@ idf_component_register(
         "diag.c"
         "console.c"
         "console_line.c"
+        "ota_switch.c"
         "bsp/ch422g.c"
         "bsp/i2c_sweep.c"
         "bsp/touch_gt911.c"

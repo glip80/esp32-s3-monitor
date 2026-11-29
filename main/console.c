@@ -21,11 +21,13 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_partition.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "monitor_wifi.h"
 #include "nvs_flash.h"
+#include "ota_switch.h"
 #include "wifi_creds.h"
 
 #if defined(CONFIG_MONITOR_REPL_USB_JTAG)
@@ -218,6 +220,47 @@ static void cmd_reboot(void)
     esp_restart();
 }
 
+/* Boot the other OTA slot. The running slot is a number, but the partition is
+   looked up by both subtype and label so a table with unexpected app partitions
+   cannot make this switch into something that is not an OTA slot. */
+static void cmd_switch(void)
+{
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    int slot = -1;
+    if (running != NULL) {
+        if (strcmp(running->label, "ota_0") == 0) {
+            slot = 0;
+        } else if (strcmp(running->label, "ota_1") == 0) {
+            slot = 1;
+        }
+    }
+
+    const int target_slot = ota_other_slot(slot);
+    if (target_slot < 0) {
+        console_printf("error: running image is not in an OTA slot; nothing to switch to\r\n");
+        return;
+    }
+
+    const char *label = target_slot == 0 ? "ota_0" : "ota_1";
+    const esp_partition_subtype_t subtype =
+        (esp_partition_subtype_t)(ESP_PARTITION_SUBTYPE_APP_OTA_0 + target_slot);
+    const esp_partition_t *target = esp_partition_find_first(ESP_PARTITION_TYPE_APP, subtype, label);
+    if (target == NULL) {
+        console_printf("error: %s partition not found; nothing to switch to\r\n", label);
+        return;
+    }
+
+    const esp_err_t err = esp_ota_set_boot_partition(target);
+    if (err != ESP_OK) {
+        console_printf("error: set boot partition: %s\r\n", esp_err_to_name(err));
+        return;
+    }
+    console_printf("switching to %s\r\n", label);
+    /* Let the line leave the FIFO before esp_restart() drains it away. */
+    vTaskDelay(pdMS_TO_TICKS(50));
+    esp_restart();
+}
+
 static void cmd_factory_reset(int argc, char *argv[])
 {
     if (argc < 2 || strcmp(argv[1], "yes") != 0) {
@@ -241,6 +284,7 @@ static void print_help(void)
     console_printf("status              firmware, wifi, heap and slot in one line\r\n");
     console_printf("heap                internal free, largest block, psram free, console stack\r\n");
     console_printf("reboot              restart the board\r\n");
+    console_printf("switch              boot the other OTA slot and restart\r\n");
     console_printf("factory-reset yes   erase NVS and restart (the sdkconfig Wi-Fi seed applies again)\r\n");
     console_printf("help                this list\r\n");
 }
@@ -261,6 +305,8 @@ static void handle_line(char *line)
         print_heap();
     } else if (strcmp(argv[0], "reboot") == 0) {
         cmd_reboot();
+    } else if (strcmp(argv[0], "switch") == 0) {
+        cmd_switch();
     } else if (strcmp(argv[0], "factory-reset") == 0) {
         cmd_factory_reset(argc, argv);
     } else if (strcmp(argv[0], "help") == 0) {
