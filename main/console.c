@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app_creds.h"
 #include "console_line.h"
 #include "esp_app_desc.h"
 #include "esp_err.h"
@@ -40,10 +41,12 @@
 
 static const char *TAG = "console";
 
-/* 160 bytes is a typed command with a 32-character SSID and a 63-character
-   passphrase plus the command word; the splitter writes at most 8 tokens. A
-   longer line is refused as a whole rather than silently truncated. */
-#define CONSOLE_LINE_MAX 160
+/* 320 bytes covers the longest provisioned line -- "secret panel-token " plus
+   a 255-byte credential value -- as well as a 32-character SSID and a
+   63-character passphrase. The splitter writes at most 8 tokens. A longer line
+   is refused as a whole rather than silently truncated, so no command can
+   receive a half-written secret. */
+#define CONSOLE_LINE_MAX 320
 #define CONSOLE_ARG_MAX 8
 #define CONSOLE_PRINTF_MAX 224
 
@@ -309,10 +312,70 @@ static void cmd_factory_reset(int argc, char *argv[])
     esp_restart();
 }
 
+/* Provision the application credentials of record. Names are the hyphenated
+   spellings from app_creds_common.h; the underscored NVS keys are an internal
+   detail and are never accepted or printed here. */
+static void cmd_secret(int argc, char *argv[])
+{
+    if (argc < 2) {
+        console_printf("usage: secret list | secret <name> <value> | secret <name> clear\r\n");
+        return;
+    }
+
+    if (strcmp(argv[1], "list") == 0) {
+        /* Names only: no values, no lengths, no NVS keys. */
+        for (app_cred_id_t id = 0; id < APP_CRED_COUNT; ++id) {
+            console_printf("%s\r\n", app_creds_name(id));
+        }
+        return;
+    }
+
+    app_cred_id_t id = APP_CRED_COUNT;
+    if (!app_creds_from_name(argv[1], &id)) {
+        console_printf("error: unknown credential name (type 'secret list')\r\n");
+        return;
+    }
+
+    if (argc >= 3 && strcmp(argv[2], "clear") == 0) {
+        const esp_err_t err = app_creds_clear(id);
+        if (err != ESP_OK) {
+            console_printf("error: %s clear: %s\r\n", app_creds_name(id),
+                           esp_err_to_name(err));
+            return;
+        }
+        console_printf("ok: %s cleared\r\n", app_creds_name(id));
+        return;
+    }
+
+    if (argc < 3) {
+        console_printf("usage: secret <name> <value> | secret <name> clear\r\n");
+        return;
+    }
+    if (!app_creds_value_valid(argv[2])) {
+        console_printf("error: %s value must be 1-%u bytes with no CR or LF\r\n",
+                       app_creds_name(id), (unsigned)APP_CRED_MAX_LEN);
+        return;
+    }
+
+    const esp_err_t err = app_creds_set(id, argv[2]);
+    if (err != ESP_OK) {
+        console_printf("error: %s set: %s\r\n", app_creds_name(id),
+                       esp_err_to_name(err));
+        return;
+    }
+    /* Name and byte count only: this line must never become a second copy of
+       the secret, in a terminal transcript or in a log. */
+    console_printf("ok: %s stored (%u bytes)\r\n", app_creds_name(id),
+                   (unsigned)strlen(argv[2]));
+}
+
 static void print_help(void)
 {
     console_printf("wifi <ssid> [pass]  join and store in NVS (ssid 1-32, pass 0-63; no pass = open)\r\n");
     console_printf("wifi clear          store an empty credential; stays offline across reboots\r\n");
+    console_printf("secret list         list credential names (never values)\r\n");
+    console_printf("secret <name> <value>  store a credential; value is not echoed (1-255 bytes)\r\n");
+    console_printf("secret <name> clear clear a credential; stays clear across reboots\r\n");
     console_printf("status              firmware, wifi, heap and slot in one line\r\n");
     console_printf("heap                internal free, largest block, psram free, console stack\r\n");
     console_printf("reboot              restart the board\r\n");
@@ -331,6 +394,8 @@ static void handle_line(char *line)
 
     if (strcmp(argv[0], "wifi") == 0) {
         cmd_wifi(argc, argv);
+    } else if (strcmp(argv[0], "secret") == 0) {
+        cmd_secret(argc, argv);
     } else if (strcmp(argv[0], "status") == 0) {
         print_status();
     } else if (strcmp(argv[0], "heap") == 0) {
@@ -359,6 +424,12 @@ static void console_task(void *arg)
     size_t len = 0;
     bool last_was_cr = false;
     bool overflow = false;
+    /* Latched when whitespace ends the "secret" token and cleared only on
+       Enter. Backspace and overflow must not release it: after overflow the
+       user can backspace below the limit and keep typing the same value.
+       While set, the value is collected but never echoed, and backspace edits
+       it silently; the command word itself still echoes. */
+    bool suppress_echo = false;
 
     repl_write("\r\nconsole: type help\r\n> ");
 
@@ -389,21 +460,37 @@ static void console_task(void *arg)
             }
             len = 0;
             overflow = false;
+            /* Clear only after the line has been handled: nothing below here
+               writes the completed line, so a secret cannot reach a log. */
+            suppress_echo = false;
             repl_write("> ");
         } else if (byte == 0x08 || byte == 0x7f) {
             if (len > 0) {
                 len--;
-                repl_write("\b \b");
+                /* Erasing on screen would step over the space that opened the
+                   hidden value, so backspace only edits the buffer here. */
+                if (!suppress_echo) {
+                    repl_write("\b \b");
+                }
             }
             overflow = false;
         } else if (byte >= 0x20 && byte < 0x7f) {
             if (len + 1 < sizeof(line)) {
+                const bool starts_secret = console_secret_value_start(
+                    line, len, (char)byte);
                 line[len++] = (char)byte;
-                char echo[2] = {(char)byte, '\0'};
-                repl_write(echo);
+                if (!suppress_echo) {
+                    char echo[2] = {(char)byte, '\0'};
+                    repl_write(echo);
+                }
+                if (starts_secret) {
+                    suppress_echo = true;
+                }
             } else if (!overflow) {
                 repl_write("\a"); /* BEL: the line is at its limit */
                 overflow = true;
+                /* Keep suppress_echo latched: the user may backspace below the
+                   limit and continue the same hidden value. */
             }
         }
         /* Other control bytes are dropped: the console has no escape parser

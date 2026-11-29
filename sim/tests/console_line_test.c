@@ -50,8 +50,8 @@ int main(void)
     char l1[] = "wifi \"Cafe Net\" hunter2";
     expect(l1, 3, "wifi", "Cafe Net", "hunter2");
 
-    char l2[] = "wifi Alex's_WiFi\r";
-    expect(l2, 2, "wifi", "Alex's_WiFi", NULL);
+    char l2[] = "wifi home-wifi\r";
+    expect(l2, 2, "wifi", "home-wifi", NULL);
 
     char l3[] = "   status   ";
     expect(l3, 1, "status", NULL, NULL);

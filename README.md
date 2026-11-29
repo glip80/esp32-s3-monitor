@@ -14,7 +14,7 @@ LVGL 9.
 
 ## What it does
 
-- Five tabs on the 800×480 panel. **Dashboard** is a 2×3 grid: the Herzliya
+- Five tabs on the 800×480 panel. **Dashboard** is a 2×3 grid: the HOME
   weather and the Wi-Fi signal, then four cards that summarise feeds the panel
   already polls — cameras, home devices, the Mac and the assistant. **Devices**
   is a grid of square tiles, one per Home Assistant device: the active half is
@@ -64,7 +64,7 @@ row reads `TAP TO OPEN`.
   up to three active names, comma-separated and clipped with dots; `HA OFFLINE`
   when the states feed is stale, `ALL QUIET` when nothing is active.
 - **MAC** — CPU percent beside `% CPU`, with `GPU 22%  MEM 54%` underneath. The
-  card label is the Mac's host name uppercased (`AP-MINI`) while it fits,
+  card label is the Mac's host name uppercased (`HOME-MAC`) while it fits,
   otherwise `MAC`; a poller with no fresh sample gives `--` / `NO MAC FEED`.
 - **AI** — one state word at the card's large size: `READY`, `READY?`
   (configured, but no successful turn yet), `THINKING`, `STREAM`, `ERROR` or
@@ -106,26 +106,28 @@ make backend-provision     # backend/.env, mode 600; generates the two tokens
 make backend-up            # docker compose up -d --build
 make backend-state         # container health
 make backend-test          # pytest; no board, certs or network needed
-curl --cacert backend/certs/ca.crt https://ap-mini.local:8097/healthz
+curl --cacert backend/certs/ca.crt https://hub.local:8097/healthz
 ```
 
 - The hub is HTTPS only. Import `backend/certs/ca.crt` into the Mac/browser
-  trust store (or pass `--cacert` to `curl`); the firmware **will** bundle its
-  own copy from `main/net/certs/ca.crt`, added by the companion firmware plan.
-- The board's HTTPS URL is `https://192.168.68.123` (the certificate's IP SAN),
-  set as `PANEL_BASE_URL`; `esp32-panel.local` is for browsers, not the
-  container's resolver.
-- The board's HTTPS server, `PANEL_TOKEN`/`X-Panel-Token` and the
-  `main/net/certs/` bundle arrive with the companion firmware plan. Until it
-  lands, this branch's firmware is plain HTTP and the board poll/OTA report
-  offline, so `PANEL_BASE_URL`/`CA_CERTFILE` are not usable.
+  trust store (or pass `--cacert` to `curl`); the firmware bundles its own copy
+  from `main/net/certs/ca.crt`.
+- The board serves HTTPS on 443 with a leaf signed by that CA. Its URL is
+  `https://192.168.1.20` (the certificate's IP SAN), set as `PANEL_BASE_URL`;
+  `esp32-panel.local` is for browsers, not the container's resolver.
+- `GET /api/metrics` and `POST /update` require the panel token in
+  `X-Panel-Token`. The board reads it from NVS (`secret panel-token <value>`);
+  the hub sends its matching `PANEL_TOKEN`. `GET /` is an anonymous static
+  shell that prompts for the token and keeps it in `sessionStorage` only.
 - `backend/.env` is git-ignored and mode 600. `BACKEND_TOKEN` and `PANEL_TOKEN`
   are generated once and reused; `HASS_TOKEN`, the camera credentials and the
   oMLX key are copied from the existing secrets file.
 - The CA **key** (`backend/certs/ca.key`) stays on the host and is never
   mounted into the container. Only the hub leaf, its key and the public CA are.
 - Full architecture, env table, failure modes, certificate rotation and the
-  rollback runbook: [`docs/backend.md`](docs/backend.md).
+  rollback runbook: [`docs/backend.md`](docs/backend.md). Board authentication,
+  credential rotation and opt-in hardware hardening:
+  [`docs/security.md`](docs/security.md).
 
 ## Hardware facts
 
@@ -206,7 +208,11 @@ make monitor        # Ctrl+] to quit
 ```
 
 The Makefile re-sources `~/.espressif/tools/activate_idf_v5.5.6.sh` itself, so
-it works from a shell with no environment set up.
+it works from a shell with no environment set up. `make build` first runs
+`tools/certs.sh`, which mints `main/net/certs/` from the addresses in
+`backend/.env`; CMake bootstraps the same bundle for a bare `idf.py build` and
+fails the configure step if the key or certificates are missing, so the board
+never falls back to an unauthenticated listener.
 
 ### Which USB port to use
 
@@ -313,7 +319,7 @@ It has no Wi-Fi, no I2C and no touch input, so it needs a Kconfig-gated
 
 ## Weather
 
-Open-Meteo, no API key. Defaults to Herzliya (32.1663 N, 34.8433 E, Asia/Jerusalem),
+Open-Meteo, no API key. Defaults to HOME (0.0000 N, 0.0000 E, UTC0),
 polled every 15 minutes; a failed poll retries after 15 s instead of waiting for
 the next period, because the first attempt usually runs before Wi-Fi has an
 address.
@@ -325,9 +331,9 @@ high/low is on the detail view.
 
 | Setting | Default |
 |---|---|
-| `MONITOR_WEATHER_LAT` / `_LON` | `32.1663` / `34.8433` |
-| `MONITOR_WEATHER_LABEL` | `HERZLIYA` |
-| `MONITOR_WEATHER_TZ` | `Asia/Jerusalem` |
+| `MONITOR_WEATHER_LAT` / `_LON` | `0.0000` / `0.0000` |
+| `MONITOR_WEATHER_LABEL` | `HOME` |
+| `MONITOR_WEATHER_TZ` | `UTC0` |
 | `MONITOR_WEATHER_PERIOD_S` | `900` |
 
 The weather feed is fetched over plain HTTP: the HTTPS handshake fails against this
@@ -352,7 +358,7 @@ only when the device set changes, and the age line updates in place.
 | Setting | Default |
 |---|---|
 | `MONITOR_HA_URL` | empty — e.g. `http://homeassistant.local:8123` |
-| `MONITOR_HA_TOKEN` | empty — *Profile → Security → Long-lived access tokens* |
+| `ha-token` (NVS) | unset — *Profile → Security → Long-lived access tokens*, set with `secret ha-token <value>` |
 | `MONITOR_HA_PERIOD_S` | `30` |
 
 `/api/states` does not carry `entity_category`, so housekeeping entities are
@@ -360,8 +366,10 @@ dropped by id suffix (`_child_lock`, `_backlight`, `_update`, `_pre_release`,
 `_do_not_disturb`) before the rest is ranked. Only the first 32 survive into
 PSRAM.
 
-The token is a bearer credential for the whole instance: it belongs in
-`sdkconfig` (gitignored), never in `sdkconfig.defaults` or a shared copy.
+The token is a bearer credential for the whole instance: it lives in NVS, set
+with `secret ha-token <value>` on the console or from the board-creds file. It is
+never a build setting, so it appears in neither `sdkconfig` nor
+`sdkconfig.defaults`.
 ## AI chat
 
 The **AI** tab talks to a local [oMLX](https://omlx.ai) server and puts an animated orb
@@ -381,8 +389,9 @@ model load.
   feed it.
 - **Defaults:** no URL — `make provision` writes `ESP32_AI_URL` into
   `MONITOR_AI_URL` (oMLX listens on 8088, not 8000); the model is
-  `Qwen3.6-35B-A3B-OptiQ-4bit`. The key is `~/.omlx/lan_api_key.txt`; empty URL or key
-  leaves the tab saying `OFFLINE - NO oMLX`.
+  `Qwen3.6-35B-A3B-OptiQ-4bit`. The bearer key is read from
+  `~/.omlx/lan_api_key.txt` into the board-creds payload and stored in NVS as
+  `ai-key`; empty URL or key leaves the tab saying `OFFLINE - NO oMLX`.
 - Full protocol, memory budget and limits: [`docs/ai-chat.md`](docs/ai-chat.md).
 
 ![AI tab](docs/ai-chat.png)
@@ -413,14 +422,14 @@ camera (decoded) plus the JPEG body.
 
 | Setting | Default |
 |---|---|
-| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.68.101:8099` |
-| `MONITOR_CAM_USER` | empty — same as the dashboard `DASH_USER` |
-| `MONITOR_CAM_PASSWORD` | empty — same as `DASH_PASSWORD` |
+| `MONITOR_CAM_URL` | empty — e.g. `http://192.168.1.10:8099` |
+| `cam-user` (NVS) | unset — same as the dashboard `DASH_USER` |
+| `cam-pass` (NVS) | unset — same as `DASH_PASSWORD` |
 | `MONITOR_CAM_PERIOD_S` | `15` |
 
-The dashboard password sits in `sdkconfig` (gitignored) like the Home Assistant
-token. Up to six cameras are kept; the 2×2 grid shows the first four and scrolls
-when there are more.
+The dashboard credentials live in NVS like the Home Assistant token. Up to six
+cameras are kept; the 2×2 grid shows the first four and scrolls when there are
+more.
 
 ## Mac metrics (MAC tab)
 
@@ -444,15 +453,15 @@ make macmon-status           # is it up, and on which URL
 make macmon-ip               # the address the board should poll
 ```
 
-The endpoint has no authentication and listens on every interface, because the
+The endpoint is unauthenticated and listens on every interface, because the
 panel on the LAN is its only client; run it with `--host 127.0.0.1` if the
-network is not trusted.
+network is not trusted. Authenticating it is on the security backlog.
 
 Then point the firmware at it and flash:
 
 ```sh
 # sdkconfig / make menuconfig
-CONFIG_MONITOR_MACMON_URL="http://192.168.68.101:9100/metrics.json"
+CONFIG_MONITOR_MACMON_URL="http://192.168.1.10:9100/metrics.json"
 ```
 
 The panel is a cache, not a request: sampling runs on its own tick, so the
@@ -482,27 +491,33 @@ either.
 make menuconfig     # Monitor dashboard ->
 ```
 
-Credentials do not have to be typed into `menuconfig` for every build. They live
-in a 0600 file outside the repository, `~/.config/esp32-s3-monitor/secrets.env`,
-which `~/.zshrc` sources, and `make provision` carries them into the gitignored
-`sdkconfig`:
+Non-secret settings do not have to be typed into `menuconfig` for every build.
+They live in a 0600 file outside the repository,
+`~/.config/esp32-s3-monitor/secrets.env`, which `~/.zshrc` sources, and
+`make provision` carries them into the gitignored `sdkconfig`. Credentials are
+never compiled in: the same run writes them to a mode-600 payload for the serial
+console (see below).
 
 ```sh
 make provision                  # write what is set, skip what is not
-make provision ARGS=--check     # report only: symbols and lengths, never values
+make provision ARGS=--check     # report only; writes nothing, never prints values
 ```
 
-It maps `ESP32_WIFI_SSID` / `ESP32_WIFI_PASSWORD` onto `MONITOR_WIFI_SSID` /
-`MONITOR_WIFI_PASSWORD`, `ESP32_HA_URL` / `HASS_TOKEN` onto `MONITOR_HA_URL` /
-`MONITOR_HA_TOKEN`, `ESP32_CAM_URL` / `ESP32_CAM_USER` / `ESP32_CAM_PASSWORD`
-onto `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD`, `ESP32_AI_URL`
-onto `MONITOR_AI_URL`, `ESP32_TZ` onto `MONITOR_TZ`, and reads the oMLX key from
-`~/.omlx/lan_api_key.txt` into `MONITOR_AI_KEY`. `sdkconfig.defaults` is never touched — it is committed.
+Only non-secrets reach `sdkconfig`: `ESP32_WIFI_SSID` → `MONITOR_WIFI_SSID`,
+`ESP32_HA_URL` → `MONITOR_HA_URL`, `ESP32_CAM_URL` → `MONITOR_CAM_URL`,
+`ESP32_AI_URL` → `MONITOR_AI_URL`, `ESP32_TZ` → `MONITOR_TZ`. There is no build-time
+password, token, user or API key. The five credentials (`ha-token`, `cam-user`,
+`cam-pass`, `ai-key`, `panel-token`) are written as `name=value` lines to
+`--board-creds-file`, defaulting to
+`~/.config/esp32-s3-monitor/board-creds.env`; `ai-key` falls back to
+`~/.omlx/lan_api_key.txt` and `panel-token` is shared with the hub's
+`backend/.env`. `sdkconfig.defaults` is never touched — it is committed.
 
-Wi-Fi now lives in NVS: flash once, then `wifi <ssid> [pass]` on the console.
-`make provision` still seeds the first boot from `sdkconfig`; once a record has
-been stored, NVS wins and the `sdkconfig` value is only the fallback for a board
-whose NVS has never held an SSID.
+Wi-Fi credentials live in NVS: flash once, then `wifi <ssid> [pass]` on the
+console. `make provision` seeds only the first-boot SSID from `sdkconfig`; there
+is no password seed, so an unprovisioned board joins it as an open network or
+stays offline. Once a record has been stored, NVS wins and the SSID seed is only
+the fallback for a board whose NVS has never held one.
 
 `wifi clear` stores an empty credential rather than deleting it, so a cleared
 board stays offline across reboots even when `sdkconfig` still carries a seed.
@@ -521,30 +536,65 @@ python3 -m serial.tools.miniterm /dev/cu.wchusbserial* 115200 --raw
 |---|---|
 | `wifi <ssid> [pass]` | join and store in NVS; ssid 1–32 chars, pass 0–63 (none = open network). On a board that booted offline, reboot afterwards so the HTTP, weather, Home Assistant, Mac and camera feeds start |
 | `wifi clear` | store an empty credential: offline across reboots, and it takes precedence over the `sdkconfig` seed until `factory-reset` |
+| `secret list` | list the five credential names; never prints values |
+| `secret <name> <value>` | store a credential (1–255 bytes, no CR/LF); the value is **not echoed** as you type |
+| `secret <name> clear` | clear a credential; the empty record survives a reboot |
 | `status` | firmware, wifi state / ssid / ip / rssi / time, heap, running slot |
 | `heap` | internal free, largest internal block, PSRAM free, console stack high-water mark |
 | `reboot` | restart the board |
 | `factory-reset yes` | erase NVS (Wi-Fi and every other setting) and restart; the image's `sdkconfig` Wi-Fi seed applies again |
 | `help` | the command list |
 
-The console echoes what you type, passphrase included — it goes to the terminal
-and is never logged. Where that matters, provision with `make provision`, or
-from a terminal that does not keep a transcript.
+The `secret` command is how credentials are rotated without a rebuild: for
+example, `secret panel-token <value>` on the console plus the same value in the
+hub's `PANEL_TOKEN` (sent as `X-Panel-Token`). `make provision-board` pushes the
+same five names from the mode-600 payload in one pass for unattended setup.
 
-- `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — the first-boot seed; empty
-  means the board boots offline until `wifi <ssid> [pass]` runs.
+The console echoes ordinary input, including a Wi-Fi passphrase; it goes to the
+terminal and is never logged. A `secret <name> <value>` value is the exception:
+after the space following `secret`, nothing is echoed until Enter, and neither
+the value nor the completed line is logged. Backspace still edits the hidden
+value, silently.
+
+For unattended provisioning, `make provision` writes the five values as a
+mode-600 `name=value` file; push that payload over the same serial port:
+
+```sh
+make provision                          # writes sdkconfig, backend/.env and board-creds.env
+make provision-board PORT=/dev/cu.wchusbserial1420
+# or: python3 tools/push_creds.py --port /dev/cu.wchusbserial1420 --payload FILE --baud 115200
+```
+
+The payload path is `~/.config/esp32-s3-monitor/board-creds.env` by default;
+`make provision ARGS="--board-creds-file /path/to/file"` changes it. It is
+created with mode 600 and is never committed. `make provision ARGS=--check`
+writes none of the three files.
+
+The file uses the hyphenated names from `secret list` (`ha-token`, `cam-user`,
+`cam-pass`, `ai-key`, `panel-token`), one `name=value` per line; blank lines and
+`#` comments are skipped. Values containing spaces are sent as one quoted
+console token; values must be printable ASCII (0x20–0x7E), because the console
+drops tabs, control bytes and non-ASCII bytes. The helper prints only
+`ok`/`error` and the name — never a value,
+including in an exception. It needs `pyserial`; `make ports` uses the same
+environment. A name that is unknown or duplicated, an empty or 256-byte value,
+and a payload that is not mode 600 are all refused before the port is opened.
+
+- `MONITOR_WIFI_SSID` — the first-boot SSID seed only; there is no password
+  seed. Empty means the board boots offline until `wifi <ssid> [pass]` runs.
 - `MONITOR_DASHBOARD_NAME` — the name in the panel header and the web page
-  title, default `Alex's Home dashboard`.
+  title, default `Monitor`.
 - `MONITOR_REMOTE_URL` — any URL returning a JSON object, for example
   `http://192.168.1.10:9100/metrics.json`.
 - `MONITOR_REMOTE_KEY` — the numeric field to show (searched at the top level
   and one level deep, so `{"host":{"cpu":12.3}}` works with key `cpu`).
 - `MONITOR_REMOTE_PERIOD_S` — poll interval, default 5 s.
-- `MONITOR_HA_URL` / `MONITOR_HA_TOKEN` / `MONITOR_HA_PERIOD_S` — the devices
-  tab; empty URL or token leaves it showing "Home Assistant offline".
-- `MONITOR_AI_URL` / `MONITOR_AI_KEY` / `MONITOR_AI_MODEL` — the AI tab's oMLX
-  server, its bearer key and the model id. Empty URL or key leaves the tab
-  offline; the key belongs in `sdkconfig`, never in `sdkconfig.defaults`.
+- `MONITOR_HA_URL` / `MONITOR_HA_PERIOD_S` — the devices tab's URL and poll
+  period; the `ha-token` credential is in NVS. Empty URL or token leaves it
+  showing "Home Assistant offline".
+- `MONITOR_AI_URL` / `MONITOR_AI_MODEL` — the AI tab's oMLX server and model id;
+  the bearer key is the NVS credential `ai-key`. Empty URL or key leaves the tab
+  offline; no key is stored in `sdkconfig` or `sdkconfig.defaults`.
 - `MONITOR_AI_PERSONA` / `MONITOR_AI_MAX_TOKENS` / `MONITOR_AI_TIMEOUT_S` — the
   one-phrase persona, the reply budget (120 tokens) and the socket timeout (60 s,
   because a cold model load takes 13–18 s before the first header).
@@ -553,8 +603,9 @@ from a terminal that does not keep a transcript.
 - `MONITOR_MACMON_URL` — the `macmon.py` endpoint for the MAC tab, empty means
   the tab stays empty.
 - `MONITOR_MACMON_PERIOD_S` — Mac poll interval, default 2 s.
-- `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD` — the
-  cam-dashboard service for the cameras tab; empty URL leaves it empty.
+- `MONITOR_CAM_URL` — the cam-dashboard service for the cameras tab; empty URL
+  leaves it empty. The login credentials are the NVS entries `cam-user` and
+  `cam-pass`.
 - `MONITOR_CAM_PERIOD_S` — camera still interval, default 15 s.
 - `MONITOR_UI_START_MAC` — boot straight into the Mac view instead of the
   dashboard; the tab strip switches either way.
@@ -661,7 +712,7 @@ I bsp_display: RGB panel up: 800x480, 2 frame buffer(s) in PSRAM
 I bsp_display: cleared 2 framebuffer(s) to 0x0882
 I gt911: controller at 0x5D, product id "911"
 I bsp_display: touch ready (INT=0, addr 0x5D)
-I wifi: got ip 192.168.68.123
+I wifi: got ip 192.168.1.20
 I wifi: time synchronised: 2026-11-15 10:56:52 (TZ=UTC0)
 ```
 
@@ -680,17 +731,17 @@ I wifi: time synchronised: 2026-11-15 10:56:52 (TZ=UTC0)
 
 Known limits:
 
-- Wi-Fi credentials live in `sdkconfig` (gitignored) — set them with
-  `make menuconfig` under *Monitor dashboard* or `make provision`. They are never
-  written to `sdkconfig.defaults`.
+- Only the Wi-Fi SSID seed lives in `sdkconfig` (gitignored) — set it with
+  `make menuconfig` under *Monitor dashboard* or `make provision`. The passphrase
+  is a console value in NVS, and neither is written to `sdkconfig.defaults`.
 - The framebuffer dump holds the console for ~30 s and adds enough memory
   pressure that `DOUBLE_FULL` tear mode can fail to initialise; it is off by
   default and only for bring-up.
 - `REMOTE` stays `--` until `CONFIG_MONITOR_REMOTE_URL` points at a JSON endpoint.
 - Time is UTC unless `CONFIG_MONITOR_TZ` is set to a POSIX zone such as `KST-9`.
 - Internal RAM is tight: **27 KiB free** with Wi-Fi and weather running (PSRAM
-  holds 13.4 MB free). Enough for this firmware; adding TLS, OTA or another
-  network task needs the memory budget revisited first.
+  holds 13.4 MB free). Enough for the HTTPS server and OTA client as shipped;
+  adding another network task needs the memory budget revisited first.
 
 The bring-up recipe, the expander register map, and the panel-off triage list are
 in `skills/esp32-s3-touch-lcd-7c/SKILL.md` (also installed at

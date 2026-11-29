@@ -104,7 +104,7 @@ def test_publishes_the_fixture_fields(mac_source, cache, clock):
     section = asyncio.run(mac_source.poll(clock))
 
     assert section.seq == 1
-    assert section.host == "alex-studio"
+    assert section.host == "home-mac"
     assert section.os == "macOS 15.2"
     assert section.uptime_s == 382144
     assert section.load == pytest.approx([3.42, 2.87, 2.51])
@@ -502,7 +502,7 @@ def test_the_published_sample_reaches_the_mac_document():
     body = response.json()
     mac = body["mac"]
     assert mac["seq"] == 1
-    assert mac["host"] == "alex-studio"
+    assert mac["host"] == "home-mac"
     assert len(mac["cores"]) == 10
     assert len(mac["procs"]) == 8
     assert mac["proc_total"] == 613

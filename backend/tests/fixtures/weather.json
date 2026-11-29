@@ -1,11 +1,11 @@
 {
-  "latitude": 32.1663,
-  "longitude": 34.8433,
+  "latitude": 0.0000,
+  "longitude": 0.0000,
   "generationtime_ms": 0.052000045776367,
-  "utc_offset_seconds": 7200,
-  "timezone": "Asia/Jerusalem",
-  "timezone_abbreviation": "IST",
-  "elevation": 20.0,
+  "utc_offset_seconds": 0,
+  "timezone": "UTC0",
+  "timezone_abbreviation": "UTC",
+  "elevation": 0.0,
   "current_units": {
     "time": "iso8601",
     "interval": "seconds",

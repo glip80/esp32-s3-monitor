@@ -49,10 +49,10 @@ hub_ip_given=${HUB_IP:+1}
 board_host_given=${BOARD_HOST:+1}
 board_ip_given=${BOARD_IP:+1}
 
-HUB_HOST=${HUB_HOST:-ap-mini.local}
-HUB_IP=${HUB_IP:-192.168.68.101}
+HUB_HOST=${HUB_HOST:-hub.local}
+HUB_IP=${HUB_IP:-192.168.1.10}
 BOARD_HOST=${BOARD_HOST:-esp32-panel.local}
-BOARD_IP=${BOARD_IP:-192.168.68.123}
+BOARD_IP=${BOARD_IP:-192.168.1.20}
 
 CA_DAYS=${CA_DAYS:-3650}
 HUB_DAYS=${HUB_DAYS:-825}

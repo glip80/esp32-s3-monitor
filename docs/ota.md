@@ -153,12 +153,21 @@ image never sits in RAM.
 ```sh
 make build
 make layout-check
-curl --data-binary @build/esp32_s3_monitor.bin http://<board-ip>/update
+curl --cacert backend/certs/ca.crt \
+  -H "X-Panel-Token: <panel-token>" \
+  --data-binary @build/esp32_s3_monitor.bin https://<board-ip>/update
 ```
 
-or open `http://<board-ip>/` and pick the `.bin`. The board logs the slot it
-booted from, and `GET /api/metrics` reports `version`, `partition`, the slot
-that the next update would target, and the slot size.
+or open `https://<board-ip>/` — the page is an anonymous static shell with no
+values or credentials in it, and prompts for the panel token on first load. The
+board logs the slot it booted from, and `GET /api/metrics` reports `version`,
+`partition`, the slot that the next update would target, and the slot size.
+
+The board presents a leaf signed by the local CA. `GET /api/metrics` and
+`POST /update` require the panel token (generated on the hub), so pass `--cacert`
+and the header; the browser page sends it on both requests and keeps it in
+`sessionStorage` only. `GET /` itself is ungated so a first-time browser can
+load the shell and enter the token.
 
 ## Hub compatibility
 
@@ -190,7 +199,7 @@ The 7C board carries two applications in the same 32 MB table: the dashboard in
 `ota_0` (1.6.0 at the time of writing) and the Hermes Gadget firmware in
 `ota_1`. Both use the layout recorded above, so switching images needs neither
 USB nor a partition-table change. The gadget checkout is
-`/Users/alex/projects/hermes-gadget-sdk`, pinned to release `v0.6.0` on branch
+`<hermes-gadget-sdk>`, pinned to release `v0.6.0` on branch
 `feat/ws-touch-lcd-7c`; its 7C build uses `partitions-ws-touch-lcd-7c.csv`, a
 byte-identical copy of this repo's `partitions.csv` scoped to that board.
 
@@ -248,10 +257,14 @@ layout (`/api/metrics` `slot_kb`) before pushing.
 
 ```sh
 source ~/.espressif/tools/activate_idf_v5.5.6.sh
-cd /Users/alex/projects/hermes-gadget-sdk/firmware/esp32
+# Absolute path back to this repo: the cd below leaves backend/certs/ca.crt behind.
+REPO=/absolute/path/to/bionic-gecko
+cd <hermes-gadget-sdk>/firmware/esp32
 idf.py -B build-7c build
 od -An -tx1 -N1 build-7c/hermes_gadget.bin   # expect: e9
-curl --data-binary @build-7c/hermes_gadget.bin http://<board-ip>/update
+curl --cacert "$REPO/backend/certs/ca.crt" \
+  -H "X-Panel-Token: <panel-token>" \
+  --data-binary @build-7c/hermes_gadget.bin https://<board-ip>/update
 ```
 
 To come back, invoke `gadget_action name=firmware.switch` on the gadget, then
@@ -262,7 +275,22 @@ reserve that for recovery, not for the switch test.
 
 ## Security
 
-There is no authentication: anyone on the LAN can read the values and flash the
-board. That matches a home instrument panel on a trusted network. Do not expose
-port 80 to the internet; if that is ever needed, put the OTA endpoint behind a
-reverse proxy with auth and TLS termination.
+The board serves HTTPS on 443 with a leaf signed by the local CA and keeps its
+copy of that CA in `main/net/certs/`. `GET /api/metrics` and `POST /update`
+require the panel token in the `X-Panel-Token` header; an unset token fails
+closed, so no caller is accepted. `GET /` is an anonymous static shell with no
+values or credentials in it: the browser prompts for the token once and keeps
+it in `sessionStorage` only. The hub sends its own `PANEL_TOKEN` on every board
+request.
+
+No credential is compiled into a firmware image. The panel token lives in NVS
+alongside `ha-token`, `cam-user`, `cam-pass` and `ai-key`. Set or rotate one on
+the serial console with `secret <name> <value>` — `secret list` names them and
+never prints values, `secret <name> clear` removes one — or push the mode-600
+payload from `make provision-board PORT=...`. After rotating `panel-token`,
+set the hub's `PANEL_TOKEN` to the same value and restart the hub.
+
+Token plus TLS closes the unauthenticated OTA path without hardware changes.
+Secure Boot v2, signed OTA, flash encryption, NVS encryption and anti-rollback
+are still opt-in because they burn eFuses or need a key partition; see
+[Security and opt-in hardware hardening](security.md) before enabling them.

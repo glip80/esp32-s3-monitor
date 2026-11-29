@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app_creds.h"
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -34,10 +35,15 @@ static const char *TAG = "ai";
 typedef struct {
     char base[160];
     char url[192];
-    char auth[96];
+    char auth[APP_CRED_MAX_LEN + sizeof("Bearer ")];
     char model[64];
     char system[384];
 } ai_ctx_t;
+
+/* Same invariant as the HA and camera header buffers: a shrink here must fail
+   the build rather than silently truncate a full-length NVS key. */
+_Static_assert(sizeof(((ai_ctx_t *)0)->auth) >= 255 + sizeof("Bearer "),
+               "ai auth buffer must hold a full-length NVS key");
 
 static ai_ctx_t s_ctx;
 static ai_view_t *s_view;      /* PSRAM: the UI reads this under s_lock */
@@ -49,6 +55,31 @@ static TaskHandle_t s_task;
 static bool s_started;
 static volatile bool s_cancel;
 static ai_sse_t s_sse; /* task-private */
+
+/* The key is a runtime credential, not a Kconfig string: read it from NVS for
+   each turn so `secret ai-key ...` sent while the panel is running takes effect
+   on the next prompt. The local copy is wiped on every path, success or not. */
+static bool refresh_auth(void)
+{
+    char key[APP_CRED_MAX_LEN + 1] = {0};
+    bool ok = false;
+    if (app_creds_get(APP_CRED_AI_KEY, key, sizeof(key))) {
+        const size_t len = strlen(key);
+        if (len + sizeof("Bearer ") <= sizeof(s_ctx.auth)) {
+            snprintf(s_ctx.auth, sizeof(s_ctx.auth), "Bearer %s", key);
+            ok = true;
+        } else {
+            s_ctx.auth[0] = '\0';
+            ESP_LOGE(TAG, "ai-key is %u chars, the header buffer holds %u",
+                     (unsigned)len,
+                     (unsigned)(sizeof(s_ctx.auth) - sizeof("Bearer ")));
+        }
+    } else {
+        s_ctx.auth[0] = '\0';
+    }
+    memset(key, 0, sizeof(key));
+    return ok;
+}
 
 /* ------------------------------------------------------------------------- */
 /* View helpers                                                              */
@@ -300,6 +331,11 @@ static void run_turn(const char *prompt)
         finish_turn(false, "out of memory");
         return;
     }
+    if (!refresh_auth()) {
+        cJSON_free(body);
+        finish_turn(false, "no ai-key credential");
+        return;
+    }
 
     const size_t body_len = strlen(body);
     esp_http_client_config_t cfg = {
@@ -544,21 +580,15 @@ esp_err_t ai_chat_start(void)
              "then the reply. Never explain or repeat the tag.",
              CONFIG_MONITOR_AI_PERSONA);
 
-    if (CONFIG_MONITOR_AI_KEY[0] != '\0') {
-        if (strlen(CONFIG_MONITOR_AI_KEY) + 8 > sizeof(s_ctx.auth)) {
-            ESP_LOGE(TAG, "MONITOR_AI_KEY is %u chars, the buffer holds %u: it will be truncated",
-                     (unsigned)strlen(CONFIG_MONITOR_AI_KEY),
-                     (unsigned)(sizeof(s_ctx.auth) - 8));
-        }
-        snprintf(s_ctx.auth, sizeof(s_ctx.auth), "Bearer %s", CONFIG_MONITOR_AI_KEY);
-    }
+    /* The key comes from NVS, not from flash: check it here so an unprovisioned
+       board stays offline, and refresh it again on every turn. */
+    const bool have_key = refresh_auth();
 
     /* The cJSON hooks are installed once at boot (json_psram_init in main.c),
        before any component that parses JSON starts. */
-    if (s_ctx.base[0] == '\0' || s_ctx.auth[0] == '\0') {
-        ESP_LOGW(TAG, "no %s in MONITOR_AI_%s: the AI tab stays offline",
-                 s_ctx.base[0] == '\0' ? "URL" : "key",
-                 s_ctx.base[0] == '\0' ? "URL" : "KEY");
+    if (s_ctx.base[0] == '\0' || !have_key) {
+        ESP_LOGW(TAG, "no %s: the AI tab stays offline",
+                 s_ctx.base[0] == '\0' ? "MONITOR_AI_URL" : "ai-key credential");
         return ESP_ERR_INVALID_STATE;
     }
 

@@ -8,7 +8,7 @@ against these to tell "the UI regressed" from "the backlight is off".
 | File | What it shows |
 |---|---|
 | `base.v1.png` | First working frame: six metric cards, clock, footer. Captured before the weather card existed. |
-| `base.v2.weather.png` | Adds the Herzliya weather card in the sixth slot: 24°, sun icon, 25°/13°, condition · humidity · wind. |
+| `base.v2.weather.png` | Adds the HOME weather card in the sixth slot: 24°, sun icon, 25°/13°, condition · humidity · wind. |
 | `base.v3.redesign.png` | Two-tab redesign: card chrome and glyphs, centred clock, link pill, DASHBOARD/DEVICES strip, weather card with a single condition · humidity · wind line. Predates the Cameras and MAC tabs. |
 
 All captures are 800×480 (160×96 thumbnail, nearest-neighbour upscaled 5×), so

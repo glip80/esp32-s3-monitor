@@ -1,12 +1,14 @@
-path = "/Users/alex/.espressif"
-idf_path = "/Users/alex/.espressif/v5.5.6/esp-idf"
-esp_idf_json_path = "/Users/alex/.espressif/tools"
-tool_download_folder_name = "/Users/alex/.espressif/dist"
-tool_install_folder_name = "/Users/alex/.espressif/tools"
+# Example EIM configuration for esp32-s3-monitor.
+# Paths are ~-relative examples: replace them with your own install and checkout.
+path = "~/.espressif"
+idf_path = "~/.espressif/v5.5.6/esp-idf"
+esp_idf_json_path = "~/.espressif/tools"
+tool_download_folder_name = "~/.espressif/dist"
+tool_install_folder_name = "~/.espressif/tools"
 target = ["esp32s3"]
 idf_versions = ["v5.5.6"]
 tools_json_file = "tools/tools.json"
-config_file_save_path = "/Users/alex/projects/esp32-s3-monitor/eim_config.toml"
+config_file_save_path = "~/<repo>/eim_config.toml"
 non_interactive = true
 wizard_all_questions = false
 mirror = "https://dl.espressif.com/github_assets"
@@ -18,7 +20,7 @@ skip_prerequisites_check = false
 cleanup = true
 skip_components_download = false
 python_env_folder_name = "python"
-activation_script_path_override = "/Users/alex/.espressif/tools"
+activation_script_path_override = "~/.espressif/tools"
 python_version_override = "python313"
 create_bat_activation_script = false
 

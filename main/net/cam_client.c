@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app_creds.h"
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -21,6 +22,11 @@ static const char *TAG = "cam";
 #define CAM_JPEG_MAX     (96 * 1024)
 #define CAM_RETRY_MS     10000
 #define CAM_FIRST_DELAY_MS 10000
+/* user:pass and its base64 form, sized for the longest pair NVS accepts.
+   mbedtls_base64_encode() needs 4*ceil(n/3) + 1 bytes for n raw bytes: the
+   extra byte is the terminating NUL. */
+#define CAM_AUTH_RAW_MAX (2 * APP_CRED_MAX_LEN + 2)
+#define CAM_AUTH_ENC_MAX (4 * ((CAM_AUTH_RAW_MAX + 2) / 3) + 1)
 
 typedef struct {
     char *body;
@@ -38,7 +44,17 @@ static bool s_started;
 static SemaphoreHandle_t s_lock;
 
 static char s_base[192];
-static char s_auth[192];
+static char s_auth[sizeof("Basic ") + CAM_AUTH_ENC_MAX];
+/* The header destination must match the enlarged base64 scratch buffer: the old
+   192-byte buffer capped the pair at ~138 raw bytes even though NVS accepts 255.
+   The required sizes below are derived from APP_CRED_MAX_LEN, not from the CAM_*
+   macros, so shrinking either buffer fails `make build`. */
+_Static_assert(CAM_AUTH_RAW_MAX >= 2 * APP_CRED_MAX_LEN + 2,
+               "cam raw buffer must hold two full-length NVS credentials");
+_Static_assert(CAM_AUTH_ENC_MAX >= 4 * ((2 * APP_CRED_MAX_LEN + 3) / 3) + 1,
+               "cam base64 buffer must hold the full raw pair and its NUL");
+_Static_assert(sizeof(s_auth) >= sizeof("Basic ") + 4 * ((2 * APP_CRED_MAX_LEN + 3) / 3) + 1,
+               "cam auth buffer must hold the full base64 pair");
 static response_t s_overview;
 static uint8_t *s_jpeg;
 static size_t s_jpeg_len;
@@ -75,6 +91,37 @@ static esp_err_t on_http_event(esp_http_client_event_t *evt)
     return ESP_OK;
 }
 
+/* The dashboard user and password are runtime credentials: read them from NVS
+   for each request so `secret cam-user ...` / `secret cam-pass ...` sent while
+   the panel is running takes effect immediately. No user means an anonymous
+   request, as before. Every local copy is wiped, including the encoded form. */
+static void refresh_auth(void)
+{
+    char user[APP_CRED_MAX_LEN + 1] = {0};
+    char pass[APP_CRED_MAX_LEN + 1] = {0};
+    s_auth[0] = '\0';
+
+    if (app_creds_get(APP_CRED_CAM_USER, user, sizeof(user))) {
+        app_creds_get(APP_CRED_CAM_PASS, pass, sizeof(pass));
+        char raw[CAM_AUTH_RAW_MAX];
+        snprintf(raw, sizeof(raw), "%s:%s", user, pass);
+        unsigned char encoded[CAM_AUTH_ENC_MAX];
+        size_t encoded_len = 0;
+        const int rc = mbedtls_base64_encode(encoded, sizeof(encoded), &encoded_len,
+                                            (const unsigned char *)raw, strlen(raw));
+        if (rc == 0 && encoded_len + sizeof("Basic ") <= sizeof(s_auth)) {
+            snprintf(s_auth, sizeof(s_auth), "Basic %.*s",
+                     (int)encoded_len, (char *)encoded);
+        } else {
+            ESP_LOGW(TAG, "dashboard credentials too long for a Basic header");
+        }
+        memset(encoded, 0, sizeof(encoded));
+        memset(raw, 0, sizeof(raw));
+    }
+    memset(user, 0, sizeof(user));
+    memset(pass, 0, sizeof(pass));
+}
+
 static esp_err_t http_get(const char *url, response_t *resp, int timeout_ms)
 {
     if (resp != NULL) {
@@ -83,6 +130,7 @@ static esp_err_t http_get(const char *url, response_t *resp, int timeout_ms)
     } else {
         s_jpeg_len = 0;
     }
+    refresh_auth();
 
     esp_http_client_config_t cfg = {
         .url = url,
@@ -430,24 +478,9 @@ esp_err_t cam_start(void)
         s_base[--n] = '\0';
     }
 
+    /* The header is rebuilt from NVS on every request by http_get(). Keeping
+       s_auth empty until then avoids a build-time copy of the credentials. */
     s_auth[0] = '\0';
-    if (CONFIG_MONITOR_CAM_USER[0] != '\0') {
-        char raw[128];
-        snprintf(raw, sizeof(raw), "%s:%s", CONFIG_MONITOR_CAM_USER,
-                 CONFIG_MONITOR_CAM_PASSWORD);
-        unsigned char encoded[192];
-        size_t encoded_len = 0;
-        const int rc = mbedtls_base64_encode(encoded, sizeof(encoded),
-                                             &encoded_len,
-                                             (const unsigned char *)raw,
-                                             strlen(raw));
-        if (rc == 0) {
-            snprintf(s_auth, sizeof(s_auth), "Basic %.*s",
-                     (int)encoded_len, (char *)encoded);
-        } else {
-            ESP_LOGW(TAG, "could not encode the dashboard credentials");
-        }
-    }
 
     s_overview.body = heap_caps_malloc(CAM_OVERVIEW_MAX, MALLOC_CAP_SPIRAM);
     s_jpeg = heap_caps_malloc(CAM_JPEG_MAX, MALLOC_CAP_SPIRAM);

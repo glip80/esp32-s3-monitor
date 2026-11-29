@@ -20,7 +20,7 @@ def _mac_schema() -> dict:
 
 def _sample(seq: int) -> MacSection:
     return empty_mac_section().model_copy(
-        update={"seq": seq, "host": "alex-studio", "os": "macOS 15.2"}
+        update={"seq": seq, "host": "home-mac", "os": "macOS 15.2"}
     )
 
 

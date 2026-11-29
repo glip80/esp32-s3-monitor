@@ -4,6 +4,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "app_creds.h"
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -41,9 +42,14 @@ typedef struct {
     response_t resp;
     char base[192]; /*!< MONITOR_HA_URL without the trailing slash    */
     char url[224];  /*!< base + /api/states                          */
-    char auth[224];
+    char auth[APP_CRED_MAX_LEN + sizeof("Bearer ")];
     ha_device_t *scratch; /*!< parse target, swapped in under the lock */
 } task_ctx_t;
+
+/* The header must hold the longest token the console/NVS pipeline accepts, or
+   a valid 217-255 byte token would be read and then rejected at request time. */
+_Static_assert(sizeof(((task_ctx_t *)0)->auth) >= 255 + sizeof("Bearer "),
+               "ha auth buffer must hold a full-length NVS token");
 
 static task_ctx_t s_ctx;
 static ha_device_t s_devices[HA_MAX_DEVICES];
@@ -304,10 +310,40 @@ static esp_err_t on_http_event(esp_http_client_event_t *evt)
     return ESP_OK;
 }
 
+/* The token is a runtime credential, not a Kconfig string: read it from NVS for
+   each request so `secret ha-token ...` sent while the panel is running takes
+   effect immediately. The local copy is wiped on every path, success or not. */
+static bool refresh_auth(void)
+{
+    char token[APP_CRED_MAX_LEN + 1] = {0};
+    bool ok = false;
+    if (app_creds_get(APP_CRED_HA_TOKEN, token, sizeof(token))) {
+        const size_t len = strlen(token);
+        if (len + sizeof("Bearer ") <= sizeof(s_ctx.auth)) {
+            snprintf(s_ctx.auth, sizeof(s_ctx.auth), "Bearer %s", token);
+            ok = true;
+        } else {
+            s_ctx.auth[0] = '\0';
+            ESP_LOGE(TAG, "ha-token is %u chars, the header buffer holds %u",
+                     (unsigned)len,
+                     (unsigned)(sizeof(s_ctx.auth) - sizeof("Bearer ")));
+        }
+    } else {
+        s_ctx.auth[0] = '\0';
+    }
+    memset(token, 0, sizeof(token));
+    return ok;
+}
+
 static bool poll_once(task_ctx_t *ctx)
 {
     ctx->resp.len = 0;
     ctx->resp.body[0] = '\0';
+
+    if (!refresh_auth()) {
+        ESP_LOGW(TAG, "no ha-token credential: skipping poll");
+        return false;
+    }
 
     esp_http_client_config_t cfg = {
         .url = ctx->url,
@@ -350,7 +386,7 @@ static bool poll_once(task_ctx_t *ctx)
     }
 
     if (status == 401 || status == 403) {
-        ESP_LOGE(TAG, "token rejected (%d): check MONITOR_HA_TOKEN", status);
+        ESP_LOGE(TAG, "token rejected (%d): check ha-token on the console", status);
     } else {
         ESP_LOGW(TAG, "poll failed (err=%s status=%d) retrying in %d s",
                  esp_err_to_name(err), status, HA_RETRY_MS / 1000);
@@ -368,6 +404,10 @@ static void post_service(task_ctx_t *ctx, const ha_action_t *action)
 {
     const char *dot = strchr(action->entity_id, '.');
     if (dot == NULL) {
+        return;
+    }
+    if (!refresh_auth()) {
+        ESP_LOGW(TAG, "no ha-token credential: %s dropped", action->entity_id);
         return;
     }
 
@@ -492,14 +532,15 @@ esp_err_t ha_start(void)
         return ESP_OK;
     }
 
-    /* Both are compile-time Kconfig strings: say so once and stay quiet, like
-       remote, macpoll and cam, instead of polling an empty host forever. */
+    /* The URL is a compile-time Kconfig string; the token is an NVS credential.
+       Say so once and stay quiet, like remote, macpoll and cam, instead of
+       polling an empty host forever. */
     if (CONFIG_MONITOR_HA_URL[0] == '\0') {
         ESP_LOGW(TAG, "no MONITOR_HA_URL: the devices tab stays empty");
         return ESP_ERR_INVALID_STATE;
     }
-    if (CONFIG_MONITOR_HA_TOKEN[0] == '\0') {
-        ESP_LOGW(TAG, "no token in MONITOR_HA_TOKEN: the devices tab stays empty");
+    if (!refresh_auth()) {
+        ESP_LOGW(TAG, "no ha-token credential: the devices tab stays empty");
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -514,7 +555,6 @@ esp_err_t ha_start(void)
         s_ctx.base[--base_len] = '\0'; /* one slash in the built URLs, never two */
     }
     snprintf(s_ctx.url, sizeof(s_ctx.url), "%s/api/states", s_ctx.base);
-    snprintf(s_ctx.auth, sizeof(s_ctx.auth), "Bearer %s", CONFIG_MONITOR_HA_TOKEN);
 
     s_ctx.resp.body = heap_caps_malloc(HA_MAX_BODY, MALLOC_CAP_SPIRAM);
     s_ctx.scratch = heap_caps_malloc(sizeof(ha_device_t) * HA_MAX_DEVICES, MALLOC_CAP_SPIRAM);

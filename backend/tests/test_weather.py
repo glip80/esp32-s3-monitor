@@ -39,11 +39,11 @@ class Config:
     """The ``Settings`` fields the weather source reads, without an env file."""
 
     def __init__(self, **overrides: object) -> None:
-        self.weather_lat = 32.1663
-        self.weather_lon = 34.8433
-        self.weather_label = "HERZLIYA"
-        self.weather_tz = "Asia/Jerusalem"
-        self.monitor_tz = "Asia/Jerusalem"
+        self.weather_lat = 0.0000
+        self.weather_lon = 0.0000
+        self.weather_label = "HOME"
+        self.weather_tz = "UTC0"
+        self.monitor_tz = "UTC0"
         for key, value in overrides.items():
             setattr(self, key, value)
 
@@ -106,15 +106,15 @@ def test_requests_the_contract_fields_for_the_configured_place(clock, cache):
     assert request.url.host == "api.open-meteo.com"
     assert request.url.path == "/v1/forecast"
     params = request.url.params
-    assert params["latitude"] == "32.1663"
-    assert params["longitude"] == "34.8433"
+    assert params["latitude"] == "0.0"
+    assert params["longitude"] == "0.0"
     assert params["current"] == (
         "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
     )
     assert params["daily"] == "temperature_2m_max,temperature_2m_min"
     assert params["hourly"] == "temperature_2m"
     assert params["forecast_hours"] == "24"
-    assert params["timezone"] == "Asia/Jerusalem"
+    assert params["timezone"] == "UTC"
 
 
 def test_publishes_the_current_conditions_and_a_24_hour_curve(
@@ -130,7 +130,7 @@ def test_publishes_the_current_conditions_and_a_24_hour_curve(
     assert section.humidity == 58
     assert section.wind_kmh == pytest.approx(11.2)
     assert section.code == 1
-    assert section.label == "HERZLIYA"
+    assert section.label == "HOME"
 
     view = cache.view(clock)
     assert view.value == section
@@ -192,7 +192,7 @@ def test_a_nan_temperature_is_none_and_never_reaches_the_wire(
     assert finite_number(float("-inf")) is None
     assert finite_number("21.4") is None
     assert finite_number(True) is None
-    assert weather_from_payload(bad, label="HERZLIYA") is None
+    assert weather_from_payload(bad, label="HOME") is None
 
     # The bad sample is a failed poll: the last good section survives, no NaN.
     section = cache.view(clock).value
@@ -247,10 +247,10 @@ def test_the_label_comes_from_settings_not_the_source(clock, cache):
         lambda request: httpx.Response(200, json=payload()),
         clock,
         cache,
-        Config(weather_label="TEL AVIV"),
+        Config(weather_label="WORK"),
     )
     section = asyncio.run(source.poll(clock))
-    assert section.label == "TEL AVIV"
+    assert section.label == "WORK"
 
 
 def test_a_timezone_mismatch_warns_once(clock, cache, caplog):
@@ -265,7 +265,10 @@ def test_a_timezone_mismatch_warns_once(clock, cache, caplog):
         asyncio.run(source.poll(clock))
 
     warnings = [
-        record for record in caplog.records if record.levelno == logging.WARNING
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and "weather_tz differs from monitor_tz" in record.getMessage()
     ]
     assert len(warnings) == 1
     assert "weather_tz" in warnings[0].getMessage()
@@ -341,7 +344,7 @@ def test_the_published_sample_reaches_the_state_document():
 
     assert response.status_code == 200
     weather = response.json()["weather"]
-    assert weather["label"] == "HERZLIYA"
+    assert weather["label"] == "HOME"
     assert weather["temp_c"] == pytest.approx(23.4)
     assert len(weather["hourly"]) == 24
     assert weather["online"] is True

@@ -28,7 +28,7 @@ trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -f "$
 
 https() {
   curl --fail --silent --show-error --cacert certs/ca.crt \
-    --resolve ap-mini.local:8097:127.0.0.1 https://ap-mini.local:8097/healthz
+    --resolve hub.local:8097:127.0.0.1 https://hub.local:8097/healthz
 }
 
 # uvicorn needs a moment to bind; give up as soon as it dies instead of waiting.

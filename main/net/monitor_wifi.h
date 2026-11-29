@@ -37,8 +37,8 @@ esp_err_t monitor_wifi_init(void);
  * @brief Bring up Wi-Fi in station mode and start SNTP.
  *
  * Reads the credential of record from NVS (main/net/wifi_creds.c), falling back
- * to the build-time CONFIG_MONITOR_WIFI_SSID/_PASSWORD seed when NVS has never
- * held an SSID.
+ * to the build-time CONFIG_MONITOR_WIFI_SSID seed when NVS has never held an
+ * SSID. No password is compiled in: that seed is joined as an open network.
  *
  * Returns ESP_ERR_INVALID_STATE (without failing the boot) when no credentials
  * exist, so the dashboard still runs as a local instrument panel. A later

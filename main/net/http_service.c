@@ -6,19 +6,31 @@
 
 #include "esp_app_desc.h"
 #include "esp_http_server.h"
+#include "esp_https_server.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "app_creds.h"
 #include "cam_client.h"
 #include "mac_stats.h"
 #include "metrics.h"
+#include "token_check.h"
 
 static const char *TAG = "http";
 
 static httpd_handle_t s_server;
+
+/* Embedded by main/CMakeLists.txt. EMBED_TXTFILES appends a NUL to each file.
+   Symbols use the basename, not the net/certs/ path. */
+extern const unsigned char ca_crt_start[] asm("_binary_ca_crt_start");
+extern const unsigned char ca_crt_end[]   asm("_binary_ca_crt_end");
+extern const unsigned char board_crt_start[] asm("_binary_board_crt_start");
+extern const unsigned char board_crt_end[]   asm("_binary_board_crt_end");
+extern const unsigned char board_key_start[] asm("_binary_board_key_start");
+extern const unsigned char board_key_end[]   asm("_binary_board_key_end");
 
 /* ------------------------------------------------------------------------- */
 /* Helpers                                                                    */
@@ -60,11 +72,57 @@ static void reboot_task(void *arg)
     esp_restart();
 }
 
+/* Same spelling on the way in and on the way out: the dashboard shell prompts
+   for the token and sends this header on both /api/metrics and /update. */
+#define PANEL_TOKEN_HEADER "X-Panel-Token"
+
+/* An absent, empty or oversized token fails closed: app_creds_get() rejects an
+   empty NVS record, so until a token is set the data and OTA routes refuse every
+   caller. GET / is the exception: an anonymous static shell with no values or
+   credentials, so a browser can load it and prompt for the token. Both buffers
+   are wiped on every path. */
+static bool panel_token_ok(httpd_req_t *req)
+{
+    char expected[APP_CRED_MAX_LEN + 1] = {0};
+    char got[APP_CRED_MAX_LEN + 1] = {0};
+    bool allowed = false;
+
+    if (app_creds_get(APP_CRED_PANEL_TOKEN, expected, sizeof(expected))) {
+        const size_t hdr_len = httpd_req_get_hdr_value_len(req, PANEL_TOKEN_HEADER);
+        if (hdr_len > 0 && hdr_len <= APP_CRED_MAX_LEN &&
+            httpd_req_get_hdr_value_str(req, PANEL_TOKEN_HEADER, got,
+                                        sizeof(got)) == ESP_OK) {
+            allowed = token_check_equal((const uint8_t *)expected, strlen(expected),
+                                        (const uint8_t *)got, hdr_len);
+        }
+    }
+
+    memset(expected, 0, sizeof(expected));
+    memset(got, 0, sizeof(got));
+    return allowed;
+}
+
+static bool require_panel_token(httpd_req_t *req)
+{
+    if (panel_token_ok(req)) {
+        return true;
+    }
+    httpd_resp_set_status(req, "401 Unauthorized");
+    httpd_resp_set_hdr(req, "WWW-Authenticate", "Bearer");
+    httpd_resp_sendstr(req, "panel token required");
+    ESP_LOGW(TAG, "rejected request without a valid panel token");
+    return false;
+}
+
 /* ------------------------------------------------------------------------- */
 /* GET /api/metrics                                                           */
 /* ------------------------------------------------------------------------- */
 static esp_err_t api_metrics_get(httpd_req_t *req)
 {
+    if (!require_panel_token(req)) {
+        return ESP_FAIL;
+    }
+
     static char json[1024];
     monitor_metrics_lock();
     const monitor_snapshot_t *s = monitor_metrics_snapshot();
@@ -226,8 +284,25 @@ static const char PAGE_BODY[] =
     "const num=(v,d)=>v==null?'--':Number(v).toFixed(d);"
     "const hms=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60);"
     "return h?h+'h '+m+'m':m+'m '+(s%60)+'s'};"
+    "const msg=(t,bad)=>{$('msg').textContent=t;$('msg').className='msg'+(bad?' bad':'')};"
+    /* sessionStorage is cleared when the tab closes: the token never outlives
+       the browser session, and a reload in the same tab does not ask again. */
+    "let token=sessionStorage.getItem('panel-token')||'';"
+    "let timer=0;"
+    "const askToken=()=>{"
+    "const t=prompt('Panel token (generate it on the hub):',token);"
+    "if(t===null){msg('a panel token is required',1);return false;}"
+    "token=t.trim();if(!token){msg('a panel token is required',1);return false;}"
+    "sessionStorage.setItem('panel-token',token);return true;"
+    "};"
+    "const rejected=()=>{clearInterval(timer);"
+    "sessionStorage.removeItem('panel-token');token='';"
+    "msg('panel token rejected - reload and enter the token from the hub',1);"
+    "$('link').textContent='token rejected';$('dot').className='dot'};"
     "async function tick(){try{"
-    "const r=await fetch('/api/metrics',{cache:'no-store'});"
+    "const r=await fetch('/api/metrics',{cache:'no-store',"
+    "headers:{'X-Panel-Token':token}});"
+    "if(r.status===401){rejected();return;}"
     "if(!r.ok)throw 0;const j=await r.json();"
     "$('temp').textContent=num(j.temperature_c,1);"
     "$('heap').textContent=num(j.heap_free_kb,0);"
@@ -239,17 +314,20 @@ static const char PAGE_BODY[] =
     "$('nextslot').textContent=j.next_partition+' ('+j.slot_kb+' KiB)';"
     "$('dot').className='dot'+(j.wifi?' ok':'');"
     "}catch(e){$('link').textContent='offline';$('dot').className='dot'}}"
-    "setInterval(tick,2000);tick();"
-    "const msg=(t,bad)=>{$('msg').textContent=t;$('msg').className='msg'+(bad?' bad':'')};"
+    "if(!token)askToken();"
+    "timer=setInterval(tick,2000);tick();"
     "$('up').onclick=()=>{"
     "const f=$('file').files[0];if(!f){msg('choose a firmware .bin first',1);return;}"
+    "if(!token&&!askToken())return;"
     "const x=new XMLHttpRequest();x.open('POST','/update');"
     "x.setRequestHeader('Content-Type','application/octet-stream');"
+    "x.setRequestHeader('X-Panel-Token',token);"
     "$('up').disabled=true;$('bar').style.width='0';"
     "x.upload.onprogress=e=>{if(e.lengthComputable){"
     "$('bar').style.width=(e.loaded/e.total*100).toFixed(0)+'%';"
     "msg('sending '+(e.loaded/1048576).toFixed(2)+' of '+(e.total/1048576).toFixed(2)+' MiB')}};"
     "x.onload=()=>{"
+    "if(x.status===401){rejected();$('up').disabled=false;return;}"
     "if(x.status===200){$('bar').style.width='100%';"
     "msg('flashed, rebooting. The page reconnects on its own.');"
     "setTimeout(()=>location.reload(),12000);}"
@@ -261,6 +339,10 @@ static const char PAGE_BODY[] =
 
 static esp_err_t index_get(httpd_req_t *req)
 {
+    /* Anonymous by design: this is only the static shell (markup, style and the
+       script that asks for the token). The browser must be able to load it
+       before it can send X-Panel-Token. No values, addresses or credentials go
+       out here; /api/metrics and /update stay behind require_panel_token(). */
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 
@@ -290,6 +372,10 @@ static esp_err_t index_get(httpd_req_t *req)
 /* ------------------------------------------------------------------------- */
 static esp_err_t ota_post(httpd_req_t *req)
 {
+    if (!require_panel_token(req)) {
+        return ESP_FAIL;
+    }
+
     const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
     if (target == NULL) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no OTA slot");
@@ -427,19 +513,37 @@ esp_err_t http_service_start(void)
         return ESP_OK;
     }
 
-    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.server_port = CONFIG_MONITOR_HTTP_PORT;
-    cfg.max_open_sockets = 4;
-    cfg.lru_purge_enable = true;
-    cfg.recv_wait_timeout = 20;
-    cfg.send_wait_timeout = 20;
-    cfg.stack_size = 8192;
-    cfg.uri_match_fn = httpd_uri_match_wildcard;
+    /* ca.crt is the trust anchor clients install. IDF 5.x would read a
+       cacert_pem assignment as a CLIENT CA and demand mTLS, so it is not given
+       to the listener; keep the embedded blob referenced (and non-empty) so it
+       ships in the image instead of being dropped by section GC. */
+    if ((const unsigned char *)ca_crt_end <= (const unsigned char *)ca_crt_start) {
+        ESP_LOGE(TAG, "embedded CA bundle is empty");
+        return ESP_FAIL;
+    }
 
-    esp_err_t err = httpd_start(&s_server, &cfg);
+    httpd_ssl_config_t cfg = HTTPD_SSL_CONFIG_DEFAULT();
+    /* IDF 5.x names the secure listener port `port_secure`; httpd_ssl_start()
+       copies it into httpd.server_port. `cacert_pem` is the CLIENT CA in this
+       version: setting it would make the listener demand a client certificate
+       from browsers and the hub. ca.crt is embedded as the trust anchor those
+       clients install, not as a server-side client CA. */
+    cfg.port_secure = CONFIG_MONITOR_HTTPS_PORT;
+    cfg.servercert = board_crt_start;
+    cfg.servercert_len = (size_t)(board_crt_end - board_crt_start);
+    cfg.prvtkey_pem = board_key_start;
+    cfg.prvtkey_len = (size_t)(board_key_end - board_key_start);
+    cfg.httpd.max_open_sockets = 4;
+    cfg.httpd.lru_purge_enable = true;
+    cfg.httpd.recv_wait_timeout = 20;
+    cfg.httpd.send_wait_timeout = 20;
+    cfg.httpd.stack_size = 8192;
+    cfg.httpd.uri_match_fn = httpd_uri_match_wildcard;
+
+    esp_err_t err = httpd_ssl_start(&s_server, &cfg);
     if (err != ESP_OK) {
         s_server = NULL;
-        ESP_LOGE(TAG, "httpd_start failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "httpd_ssl_start failed: %s", esp_err_to_name(err));
         return err;
     }
 
@@ -465,9 +569,17 @@ esp_err_t http_service_start(void)
     httpd_register_uri_handler(s_server, &api_uri);
     httpd_register_uri_handler(s_server, &ota_uri);
 
-    ESP_LOGI(TAG, "serving http://<board-ip>:%d/ (dashboard, /api/metrics, /update)",
-             CONFIG_MONITOR_HTTP_PORT);
+    ESP_LOGI(TAG, "serving https://<board-ip>:%d/ (dashboard, /api/metrics, /update)",
+             CONFIG_MONITOR_HTTPS_PORT);
     return ESP_OK;
+}
+
+void http_service_stop(void)
+{
+    if (s_server != NULL) {
+        httpd_ssl_stop(s_server);
+        s_server = NULL;
+    }
 }
 
 bool http_service_running(void)

@@ -4,32 +4,31 @@ config MONITOR_WIFI_SSID
     string "Wi-Fi SSID (empty = run offline)"
     default ""
 
-config MONITOR_WIFI_PASSWORD
-    string "Wi-Fi password"
-    default ""
+# There is no build-time Wi-Fi password: use `wifi <ssid> [pass]` on the serial
+# console. The passphrase lives in NVS only and is never compiled into the image.
 
 config MONITOR_DASHBOARD_NAME
     string "Dashboard name (panel header and web page)"
-    default "Alex's Home dashboard"
+    default "Monitor"
     help
         Shown in the panel header and as the browser title of the page at the
         board's IP. One value so the name is changed in exactly one place.
 
 config MONITOR_WEATHER_LAT
     string "Weather latitude"
-    default "32.1663"
+    default "0.0000"
 
 config MONITOR_WEATHER_LON
     string "Weather longitude"
-    default "34.8433"
+    default "0.0000"
 
 config MONITOR_WEATHER_LABEL
     string "Weather card label"
-    default "HERZLIYA"
+    default "HOME"
 
 config MONITOR_WEATHER_TZ
-    string "Weather timezone (IANA name)"
-    default "Asia/Jerusalem"
+    string "Weather timezone"
+    default "UTC0"
 
 config MONITOR_WEATHER_PERIOD_S
     int "Weather poll period (seconds)"
@@ -68,12 +67,9 @@ config MONITOR_HA_URL
         http://homeassistant.local:8123 . The devices tab polls
         <url>/api/states and lists only what is active right now.
 
-config MONITOR_HA_TOKEN
-    string "Home Assistant long-lived access token"
-    default ""
-    help
-        Profile -> Security -> Long-lived access tokens. Keep it out of shared
-        sdkconfig files: this is a bearer token for the whole instance.
+# There is no build-time Home Assistant token: set the long-lived access token
+# with `secret ha-token <value>` on the serial console (or push_creds.py).
+# It is a bearer token for the whole instance, so it is never a build setting.
 
 config MONITOR_HA_PERIOD_S
     int "Home Assistant poll period (seconds)"
@@ -90,18 +86,11 @@ config MONITOR_AI_URL
         another service. `make provision` writes it from ESP32_AI_URL; leave it
         empty and the tab says "OFFLINE - NO oMLX".
 
-config MONITOR_AI_KEY
-    string "oMLX API key"
-    default ""
-    help
-        Required: oMLX rejects requests beyond loopback without a bearer key and
-        this firmware has no keyless mode, so an empty key leaves the tab
-        offline. The LAN key is in ~/.omlx/lan_api_key.txt. Keep it out of
-        shared sdkconfig files.
-
-        Sent as a bearer header over plain HTTP: LAN only, never across the
-        internet, and treat it as a whole-server credential rather than a
-        read-only inference key.
+# There is no build-time oMLX key: set it with `secret ai-key <value>` on the
+# serial console (or push_creds.py). oMLX rejects requests beyond loopback
+# without a bearer key, so an empty key leaves the tab offline. Sent as a bearer
+# header over plain HTTP: LAN only, and a whole-server credential, not a
+# read-only inference key.
 
 config MONITOR_AI_MODEL
     string "Model id"
@@ -167,39 +156,36 @@ config MONITOR_CAM_URL
     default ""
     help
         Base URL of the cam-dashboard service, for example
-        http://192.168.68.101:8099 . The cameras tab polls
+        http://192.168.1.x:8099 . The cameras tab polls
         <url>/api/overview and pulls one still per online camera from
         <url>/api/frame. Leave empty to keep the cameras tab empty.
 
-config MONITOR_CAM_USER
-    string "CAM dashboard user (empty = anonymous)"
-    default ""
-
-config MONITOR_CAM_PASSWORD
-    string "CAM dashboard password"
-    default ""
-    help
-        The same DASH_USER / DASH_PASSWORD the dashboard's login uses. Keep it
-        in sdkconfig (gitignored), not in sdkconfig.defaults.
+# There are no build-time camera credentials: set the dashboard's DASH_USER /
+# DASH_PASSWORD with `secret cam-user <value>` and `secret cam-pass <value>` on
+# the serial console (or push_creds.py). With no user the feed is anonymous.
 
 config MONITOR_CAM_PERIOD_S
     int "Camera poll period (seconds)"
     range 5 300
     default 15
 
-config MONITOR_HTTP_ENABLE
-    bool "Serve the dashboard page, /api/metrics and /update over HTTP"
+config MONITOR_HTTPS_ENABLE
+    bool "Serve the dashboard page, /api/metrics and /update over HTTPS"
     default y
     help
-        Starts a small HTTP server once the link is up. The page shows the live
-        values and accepts a firmware .bin for an over-the-air update; no
-        authentication, so keep the board on a trusted network.
+        Starts a TLS server once the link is up, using the local CA and board
+        leaf embedded from main/net/certs/ at build time. GET / serves only the
+        static HTML shell anonymously so a first-time browser can enter the
+        token. GET /api/metrics and POST /update require the panel token in an
+        X-Panel-Token header; generate the token on the hub and store it on the
+        board with `secret panel-token <value>` on the serial console. An unset
+        token refuses both data and OTA requests.
 
-config MONITOR_HTTP_PORT
-    int "HTTP port"
-    depends on MONITOR_HTTP_ENABLE
+config MONITOR_HTTPS_PORT
+    int "HTTPS port"
+    depends on MONITOR_HTTPS_ENABLE
     range 1 65535
-    default 80
+    default 443
 
 choice MONITOR_EXPANDER_TYPE
     prompt "IO expander on the board"

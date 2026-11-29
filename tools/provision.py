@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""provision -- render private credentials into sdkconfig and backend/.env.
+"""provision -- render settings into sdkconfig and credentials into private files.
 
-`sdkconfig` is gitignored and is where this firmware reads Home Assistant, camera
-dashboard and oMLX credentials from (see `main/Kconfig.projbuild`). Wi-Fi is the
-exception: `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` are only the seed for the
-first boot, because the runtime credential lives in NVS and is set from the serial
-console (`wifi <ssid> [pass]`). NVS wins once written; this file is the fallback
-for a board whose NVS holds none, so `make provision` is still the one-shot way to
-get a freshly flashed board onto the network without typing the passphrase twice.
+`sdkconfig` is gitignored but holds only non-secret build settings: the Wi-Fi SSID
+seed, the Home Assistant / camera / oMLX URLs and the timezone. No credential is
+compiled into the image. The firmware reads each one from NVS when it builds a
+request (see `main/net/app_creds.h`); the values are set with `secret <name>
+<value>` on the serial console or by `tools/push_creds.py`. The Wi-Fi passphrase
+is likewise a console value (`wifi <ssid> [pass]`), never a build setting.
 
-Retyping the other values into menuconfig for every reflash is the error-prone
-part, so this maps environment variables -- normally sourced from
+Retyping the non-secret values into menuconfig for every reflash is the
+error-prone part, so this maps environment variables -- normally sourced from
 `~/.config/esp32-s3-monitor/secrets.env` by `~/.zshrc` -- onto the matching
-`CONFIG_MONITOR_*` symbols:
+`CONFIG_MONITOR_*` symbols. The five application credentials go instead to
+`--board-creds-file`, a mode-600 file of `name=value` lines using the firmware's
+hyphenated console names (ha-token, cam-user, cam-pass, ai-key, panel-token).
+`panel-token` is the one the hub's `backend/.env` uses.
 
 The same run also renders the hub's `backend/.env`, which the compose stack
 reads.  It is rewritten on every run, reusing any token it generated before.
@@ -27,8 +29,8 @@ finally the documented defaults.  Whitespace is trimmed and one pair of
 surrounding quotes removed; nothing is interpreted.
 
 Values are never printed, only the key, its state and its character count, so
-the output is safe to paste into an issue or a commit message.  `backend/.env`
-is written atomically with mode 600.
+the output is safe to paste into an issue or a commit message. `backend/.env`
+and the board-creds file are written atomically with mode 600.
 
 Kconfig keeps a value already present in `sdkconfig` over any defaults file, so
 this rewrites `sdkconfig` in place.  `sdkconfig.defaults` is never touched: it is
@@ -48,23 +50,33 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 SDKCONFIG = REPO / "sdkconfig"
 BACKEND_ENV = REPO / "backend" / ".env"
 DEFAULT_ENV_FILE = pathlib.Path.home() / ".config" / "esp32-s3-monitor" / "secrets.env"
+BOARD_CREDS_FILE = (
+    pathlib.Path.home() / ".config" / "esp32-s3-monitor" / "board-creds.env"
+)
 OMLX_KEY = pathlib.Path.home() / ".omlx" / "lan_api_key.txt"
 
 DEFAULT_AI_MODEL = "Qwen3.6-35B-A3B-OptiQ-4bit"
 DEFAULT_AI_PERSONA = "Pixl, the face on a 7-inch home instrument panel"
 
-# (env name, Kconfig symbol, label, fallback file)
+# (env name, Kconfig symbol, label, fallback file). Credentials are deliberately
+# absent: the firmware reads them from NVS at request time, never from flash.
 MAPPING = (
     ("ESP32_WIFI_SSID", "CONFIG_MONITOR_WIFI_SSID", "Wi-Fi SSID", None),
-    ("ESP32_WIFI_PASSWORD", "CONFIG_MONITOR_WIFI_PASSWORD", "Wi-Fi password", None),
     ("ESP32_HA_URL", "CONFIG_MONITOR_HA_URL", "Home Assistant URL", None),
-    ("HASS_TOKEN", "CONFIG_MONITOR_HA_TOKEN", "Home Assistant token", None),
     ("ESP32_CAM_URL", "CONFIG_MONITOR_CAM_URL", "camera dashboard URL", None),
-    ("ESP32_CAM_USER", "CONFIG_MONITOR_CAM_USER", "camera dashboard user", None),
-    ("ESP32_CAM_PASSWORD", "CONFIG_MONITOR_CAM_PASSWORD", "camera dashboard password", None),
     ("ESP32_AI_URL", "CONFIG_MONITOR_AI_URL", "oMLX URL", None),
-    ("ESP32_AI_KEY", "CONFIG_MONITOR_AI_KEY", "oMLX key", OMLX_KEY),
     ("ESP32_TZ", "CONFIG_MONITOR_TZ", "POSIX timezone", None),
+)
+
+# Board credential name -> backend/.env key supplying its value. The names are
+# app_creds_name()'s hyphenated console names, which push_creds.py sends as-is;
+# the underscored NVS keys stay private to the firmware.
+BOARD_CREDS = (
+    ("ha-token", "HASS_TOKEN"),
+    ("cam-user", "CAM_USER"),
+    ("cam-pass", "CAM_PASSWORD"),
+    ("ai-key", "AI_KEY"),
+    ("panel-token", "PANEL_TOKEN"),
 )
 
 LINE = re.compile(r"^(CONFIG_%s)=(.*)$")
@@ -94,20 +106,20 @@ BACKEND_MAPPING = (
     ("AI_MAX_TOKENS", "reply budget", (), "120", None, None),
     ("AI_TEMPERATURE", "sampling temperature", (), "0.7", None, None),
     ("PANEL_BASE_URL", "board URL",
-     ("PANEL_BASE_URL",), "https://192.168.68.123", None, None),
+     ("PANEL_BASE_URL",), "https://192.168.1.20", None, None),
     ("PANEL_TOKEN", "board token", ("PANEL_TOKEN",), None, "token", None),
     ("CA_CERTFILE", "CA bundle in the container",
      ("CA_CERTFILE",), "/certs/ca.crt", None, None),
-    ("HUB_HOST", "hub hostname", ("HUB_HOST",), "ap-mini.local", None, None),
-    ("HUB_IP", "hub address", ("HUB_IP",), "192.168.68.101", None, None),
+    ("HUB_HOST", "hub hostname", ("HUB_HOST",), "hub.local", None, None),
+    ("HUB_IP", "hub address", ("HUB_IP",), "192.168.1.10", None, None),
     ("BOARD_HOST", "board hostname", ("BOARD_HOST",), "esp32-panel.local", None, None),
-    ("BOARD_IP", "board address", ("BOARD_IP",), "192.168.68.123", None, None),
+    ("BOARD_IP", "board address", ("BOARD_IP",), "192.168.1.20", None, None),
     ("WEATHER_ENABLED", "weather poll", ("WEATHER_ENABLED",), "true", None, None),
-    ("WEATHER_LAT", "weather latitude", ("WEATHER_LAT",), "32.1663", None, None),
-    ("WEATHER_LON", "weather longitude", ("WEATHER_LON",), "34.8433", None, None),
-    ("WEATHER_LABEL", "weather label", ("WEATHER_LABEL",), "HERZLIYA", None, None),
-    ("WEATHER_TZ", "weather time zone", ("WEATHER_TZ",), "Asia/Jerusalem", None, None),
-    ("MONITOR_TZ", "clock time zone", ("MONITOR_TZ",), "Asia/Jerusalem", None, None),
+    ("WEATHER_LAT", "weather latitude", ("WEATHER_LAT",), "0.0000", None, None),
+    ("WEATHER_LON", "weather longitude", ("WEATHER_LON",), "0.0000", None, None),
+    ("WEATHER_LABEL", "weather label", ("WEATHER_LABEL",), "HOME", None, None),
+    ("WEATHER_TZ", "weather time zone", ("WEATHER_TZ",), "UTC0", None, None),
+    ("MONITOR_TZ", "clock time zone", ("MONITOR_TZ",), "UTC0", None, None),
 )
 
 
@@ -251,6 +263,30 @@ def render_backend_env(rows):
     return "\n".join(lines) + "\n"
 
 
+def render_board_creds(rows):
+    """Render NVS credentials as name=value lines for tools/push_creds.py.
+
+    Values come from the already resolved backend rows, so the same aliases and
+    the oMLX key file apply, and PANEL_TOKEN is generated once with the hub's.
+    A credential with no value is omitted: push_creds refuses an empty value and
+    would reject the whole payload. Names are the firmware's hyphenated console
+    names, never the underscored NVS keys.
+    """
+    values = {key: value for key, _label, value, _source in rows}
+    lines = [
+        "# Generated by tools/provision.py; mode 600. Do not commit.",
+        "# Consumed by tools/push_creds.py over the silent serial console.",
+        "# The firmware reads these from NVS at request time, never from flash.",
+        "",
+    ]
+    lines.extend(
+        "%s=%s" % (name, values[key])
+        for name, key in BOARD_CREDS
+        if values.get(key)
+    )
+    return "\n".join(lines) + "\n"
+
+
 def write_private(path, text):
     """Atomically write a mode-600 file, creating its parent directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -294,8 +330,9 @@ def current_value(text, symbol):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Write credentials into sdkconfig -- including the "
-                    "first-boot Wi-Fi seed -- and backend/.env.",
+        description="Write non-secret settings into sdkconfig (including the "
+                    "first-boot Wi-Fi SSID), credentials into a private "
+                    "board-creds file, and backend/.env.",
     )
     parser.add_argument("--check", action="store_true",
                         help="report what would change and write nothing")
@@ -307,6 +344,9 @@ def main():
                         help="write backend/.env only; sdkconfig is not needed")
     parser.add_argument("--backend-env", default=str(BACKEND_ENV),
                         help="backend dotenv path (default: %(default)s)")
+    parser.add_argument("--board-creds-file", default=str(BOARD_CREDS_FILE),
+                        help="mode-600 name=value file for tools/push_creds.py "
+                             "(default: %(default)s)")
     args = parser.parse_args()
 
     env_file = pathlib.Path(args.env_file)
@@ -349,6 +389,14 @@ def main():
               % (changed, len(backend) - changed))
 
     if args.backend_only:
+        # Token rotation reuses the resolved backend rows, including the current
+        # PANEL_TOKEN, so refresh the push payload too; only sdkconfig is skipped.
+        write_private(pathlib.Path(args.board_creds_file), render_board_creds(backend))
+        backend_values = {key: value for key, _label, value, _source in backend}
+        creds_written = sum(1 for _name, key in BOARD_CREDS if backend_values.get(key))
+        print("board credentials payload refreshed: %s (mode 600; %d credential(s), "
+              "values not printed); sdkconfig not written"
+              % (args.board_creds_file, creds_written))
         return 0
 
     try:
@@ -394,7 +442,8 @@ def main():
         print("  %-*s  %-8s %s" % (width, symbol, state, detail))
 
     if args.check:
-        print("check only: %d would be written, %d left alone" % (written, skipped))
+        print("check only: %d would be written, %d left alone; no files written"
+              % (written, skipped))
         return 0
 
     if text != original:
@@ -402,6 +451,15 @@ def main():
         print("wrote %d symbol(s) into sdkconfig; %d left alone" % (written, skipped))
     else:
         print("sdkconfig unchanged (0 of %d symbol(s) needed writing)" % len(MAPPING))
+
+    # Last: a failure to render sdkconfig must not leave a private payload behind
+    # that looks current. --check has returned above; --backend-only wrote its
+    # payload and returned too.
+    write_private(pathlib.Path(args.board_creds_file), render_board_creds(backend))
+    backend_values = {key: value for key, _label, value, _source in backend}
+    creds_written = sum(1 for _name, key in BOARD_CREDS if backend_values.get(key))
+    print("board credentials: %s (mode 600; %d credential(s), values not printed)"
+          % (args.board_creds_file, creds_written))
 
     if not current_value(text, "CONFIG_MONITOR_WIFI_SSID"):
         print("note: no SSID seed, so the board boots offline until "

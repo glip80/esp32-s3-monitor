@@ -70,7 +70,7 @@ def test_live_state_response_matches_the_contract(client):
 def test_live_mac_response_matches_the_contract(client):
     app_state.mac.publish(
         empty_mac_section().model_copy(
-            update={"seq": 7, "host": "alex-studio", "os": "macOS 15.2"}
+            update={"seq": 7, "host": "home-mac", "os": "macOS 15.2"}
         )
     )
 
@@ -80,4 +80,4 @@ def test_live_mac_response_matches_the_contract(client):
     body = response.json()
     jsonschema.validate(body, _contract("panel-mac.v1.schema.json"))
     assert body["mac"]["seq"] == 7
-    assert body["mac"]["host"] == "alex-studio"
+    assert body["mac"]["host"] == "home-mac"

@@ -30,7 +30,7 @@ services:
       - no-new-privileges:true
     # /healthz is public, so no token is needed here. The chain is still
     # verified against the mounted CA; only the 127.0.0.1 hostname is skipped,
-    # because the certificate names ap-mini.local.
+    # because the certificate names hub.local.
     healthcheck:
       test:
         - CMD

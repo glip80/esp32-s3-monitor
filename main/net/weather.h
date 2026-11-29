@@ -1,5 +1,5 @@
 /*
- * Weather for a fixed location (Herzliya by default), from Open-Meteo.
+ * Weather for a configurable location (HOME by default), from Open-Meteo.
  *
  * No API key and no account: the endpoint takes a latitude/longitude and returns
  * current conditions plus 24 hourly temperatures for the detail chart.

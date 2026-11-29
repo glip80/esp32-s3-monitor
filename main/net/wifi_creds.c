@@ -56,8 +56,11 @@ bool wifi_creds_get(char ssid[WIFI_CREDS_SSID_BUF], char pass[WIFI_CREDS_PASS_BU
         }
     }
 
+    /* Only the SSID is a build-time seed. The passphrase is a console value in
+       NVS: an unprovisioned board joins the seed SSID as an open network, never
+       with a password compiled into the image. */
     const bool ok = wifi_creds_resolve(have_ssid, stored_ssid, have_pass, stored_pass,
-                                       CONFIG_MONITOR_WIFI_SSID, CONFIG_MONITOR_WIFI_PASSWORD,
+                                       CONFIG_MONITOR_WIFI_SSID, "",
                                        ssid, pass);
     memset(stored_pass, 0, sizeof(stored_pass));
     return ok;
