@@ -72,13 +72,15 @@ static void reboot_task(void *arg)
     esp_restart();
 }
 
-/* Same spelling on the way in and on the way out; the dashboard will send this
-   header once the browser-side prompt is wired up. */
+/* Same spelling on the way in and on the way out: the dashboard shell prompts
+   for the token and sends this header on both /api/metrics and /update. */
 #define PANEL_TOKEN_HEADER "X-Panel-Token"
 
 /* An absent, empty or oversized token fails closed: app_creds_get() rejects an
-   empty NVS record, so a board that was never provisioned refuses every caller,
-   including the dashboard. Both buffers are wiped on every path. */
+   empty NVS record, so until a token is set the data and OTA routes refuse every
+   caller. GET / is the exception: an anonymous static shell with no values or
+   credentials, so a browser can load it and prompt for the token. Both buffers
+   are wiped on every path. */
 static bool panel_token_ok(httpd_req_t *req)
 {
     char expected[APP_CRED_MAX_LEN + 1] = {0};

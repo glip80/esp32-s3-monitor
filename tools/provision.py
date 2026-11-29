@@ -389,6 +389,14 @@ def main():
               % (changed, len(backend) - changed))
 
     if args.backend_only:
+        # Token rotation reuses the resolved backend rows, including the current
+        # PANEL_TOKEN, so refresh the push payload too; only sdkconfig is skipped.
+        write_private(pathlib.Path(args.board_creds_file), render_board_creds(backend))
+        backend_values = {key: value for key, _label, value, _source in backend}
+        creds_written = sum(1 for _name, key in BOARD_CREDS if backend_values.get(key))
+        print("board credentials payload refreshed: %s (mode 600; %d credential(s), "
+              "values not printed); sdkconfig not written"
+              % (args.board_creds_file, creds_written))
         return 0
 
     try:
@@ -445,7 +453,8 @@ def main():
         print("sdkconfig unchanged (0 of %d symbol(s) needed writing)" % len(MAPPING))
 
     # Last: a failure to render sdkconfig must not leave a private payload behind
-    # that looks current. --check and --backend-only have already returned above.
+    # that looks current. --check has returned above; --backend-only wrote its
+    # payload and returned too.
     write_private(pathlib.Path(args.board_creds_file), render_board_creds(backend))
     backend_values = {key: value for key, _label, value, _source in backend}
     creds_written = sum(1 for _name, key in BOARD_CREDS if backend_values.get(key))

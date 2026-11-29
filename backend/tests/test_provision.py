@@ -269,3 +269,44 @@ def test_check_writes_no_sdkconfig_no_backend_env_and_no_board_creds(
     assert sdkconfig.read_text(encoding="utf-8") == original
     assert not backend_env.exists()
     assert not creds.exists()
+
+
+def test_backend_only_refreshes_board_creds_without_writing_sdkconfig(
+    tmp_path, monkeypatch, capsys
+):
+    """Token rotation updates the push payload with the new PANEL_TOKEN only."""
+    _clear_environment(monkeypatch)
+    secrets = _write_board_secrets(tmp_path)
+    secrets.write_text(
+        secrets.read_text(encoding="utf-8") + "PANEL_TOKEN=rotated-panel-token\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(provision, "OMLX_KEY", tmp_path / "missing-key")
+    original = 'CONFIG_MONITOR_DASHBOARD_NAME="Monitor"\n'
+    sdkconfig = tmp_path / "sdkconfig"
+    sdkconfig.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(provision, "SDKCONFIG", sdkconfig)
+    backend_env = tmp_path / ".env"
+    creds = tmp_path / "board-creds.env"
+    creds.write_text("panel-token=stale-token\n", encoding="utf-8")
+    monkeypatch.setattr(
+        sys, "argv", [
+            "provision.py",
+            "--backend-only",
+            "--env-file", str(secrets),
+            "--backend-env", str(backend_env),
+            "--board-creds-file", str(creds),
+        ]
+    )
+
+    assert provision.main() == 0
+
+    assert provision.parse_env_file(backend_env)["PANEL_TOKEN"] == "rotated-panel-token"
+    payload = provision.parse_env_file(creds)
+    assert payload["panel-token"] == "rotated-panel-token"
+    assert stat.S_IMODE(creds.stat().st_mode) == 0o600
+    assert sdkconfig.read_text(encoding="utf-8") == original
+    printed = capsys.readouterr().out
+    assert "refreshed" in printed
+    assert "stale-token" not in payload.values()
+    assert "rotated-panel-token" not in printed

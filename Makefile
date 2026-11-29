@@ -34,7 +34,7 @@ help:
 	@echo "make certs ARGS=--force  re-mint; required to change an address"
 	@echo "make certs-dev      mint a 30-day set in backend/certs-dev, never trusted by the firmware"
 	@echo "make backend-test   run the hub pytest suite"
-	@echo "make backend-provision write backend/.env from the secrets file (mode 600)"
+	@echo "make backend-provision write backend/.env and refresh board-creds (mode 600)"
 	@echo "make backend-up     build and start the hub on https://hub.local:8097"
 	@echo "make backend-state  show the hub container's health"
 	@echo "make backend-logs   follow the hub container's log"
@@ -146,7 +146,9 @@ certs-dev:
 # ---------------------------------------------------------------------------
 # Hub: the FastAPI backend the panel polls. `make certs` must have run once so
 # compose can mount hub.crt, hub.key and ca.crt; `make backend-provision`
-# writes backend/.env, which is git-ignored and mode 600.
+# writes backend/.env and refreshes the board-creds payload from the same
+# resolved rows (so rotating PANEL_TOKEN updates both). Both files are
+# git-ignored and mode 600.
 # ---------------------------------------------------------------------------
 backend-test:
 	@cd backend && uv run pytest -v

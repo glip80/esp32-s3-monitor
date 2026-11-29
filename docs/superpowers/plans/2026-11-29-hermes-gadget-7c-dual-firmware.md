@@ -10,6 +10,13 @@
 
 **Spec:** the Design section below; `docs/ota.md` (partition layout and rollback); `main/bsp/board_config.h` and `main/bsp/bsp_display.c` (hardware truth).
 
+> **OTA instructions superseded:** This is a historical plan. Device hardening
+> changed the board's HTTP service: `GET /api/metrics` and `POST /update` now
+> require `X-Panel-Token` over HTTPS, and `GET /` is only an anonymous static
+> shell. Use `docs/ota.md` and the device-hardening design
+> (`2026-11-29-device-security-hardening-design.md`) for the current push flow.
+> The OTA lines below are kept as written for history.
+
 ## Design
 
 - **Host:** the `hermes-agent` container already has gadget plugin `0.6.0` and Hermes `0.23.5`. Enable the platform, publish TCP 8765, pair the device.
@@ -29,7 +36,7 @@
 - Timings: HSYNC 4/8/8, VSYNC 4/8/8, `pclk_active_neg = 1`, DE GPIO5, HSYNC GPIO46, VSYNC GPIO3, PCLK GPIO7.
 - Expander outputs: 0 LCD_RST, 1 CTP_RST, 2 backlight, 3 PA_CTRL, 4 SD_CS, 5 LCD_VDD_EN.
 - Partition table: `partitions.csv` unchanged — `ota_0` 0x20000/0x780000, `ota_1` 0x7a0000/0x780000, `otadata` 0xf000/0x2000, `storage` 0xf20000/0x10e0000.
-- Transport: plain `ws://` on the home LAN, port 8765. The dashboard's `POST /update` is unauthenticated; never expose port 80.
+- Transport: plain `ws://` on the home LAN, port 8765. The dashboard's `POST /update` is unauthenticated; never expose port 80. *(Superseded: the shipped service is HTTPS-only and requires `X-Panel-Token` on `/update`; see the note above and `docs/ota.md`.)*
 - No pushes to remotes. Local commits only when the operator asks.
 - Secrets stay in `sdkconfig`, `~/.hermes/.env`, or the container; never in this repo or the vault.
 
@@ -455,7 +462,9 @@ Expected: before pairing, `esp_ota_get_state_partition()` reports `ESP_OTA_IMG_P
 
 From dashboard mode, push the **app-only** image (the SDK build's application binary, never the merged/full-flash image):
 ```bash
-curl --data-binary @build-7c/hermes_gadget.bin http://<board-ip>/update
+curl --cacert backend/certs/ca.crt \
+  -H "X-Panel-Token: <panel-token>" \
+  --data-binary @build-7c/hermes_gadget.bin https://<board-ip>/update
 ```
 Confirm the file is an app image (its first bytes start with the ESP-IDF app descriptor `0xE9`), not a merged flash image.
 Expected: the dashboard writes `ota_1`, sets it as boot, and reboots into the gadget. Never push the merged/full-flash image.

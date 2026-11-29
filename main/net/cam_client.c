@@ -22,9 +22,11 @@ static const char *TAG = "cam";
 #define CAM_JPEG_MAX     (96 * 1024)
 #define CAM_RETRY_MS     10000
 #define CAM_FIRST_DELAY_MS 10000
-/* user:pass and its base64 form, sized for the longest pair NVS accepts. */
+/* user:pass and its base64 form, sized for the longest pair NVS accepts.
+   mbedtls_base64_encode() needs 4*ceil(n/3) + 1 bytes for n raw bytes: the
+   extra byte is the terminating NUL. */
 #define CAM_AUTH_RAW_MAX (2 * APP_CRED_MAX_LEN + 2)
-#define CAM_AUTH_ENC_MAX (4 * ((CAM_AUTH_RAW_MAX + 2) / 3))
+#define CAM_AUTH_ENC_MAX (4 * ((CAM_AUTH_RAW_MAX + 2) / 3) + 1)
 
 typedef struct {
     char *body;
@@ -44,12 +46,14 @@ static SemaphoreHandle_t s_lock;
 static char s_base[192];
 static char s_auth[sizeof("Basic ") + CAM_AUTH_ENC_MAX];
 /* The header destination must match the enlarged base64 scratch buffer: the old
-   192-byte buffer capped the pair at ~138 raw bytes even though NVS accepts 255. */
-_Static_assert(CAM_AUTH_RAW_MAX >= 2 * 255 + 2,
+   192-byte buffer capped the pair at ~138 raw bytes even though NVS accepts 255.
+   The required sizes below are derived from APP_CRED_MAX_LEN, not from the CAM_*
+   macros, so shrinking either buffer fails `make build`. */
+_Static_assert(CAM_AUTH_RAW_MAX >= 2 * APP_CRED_MAX_LEN + 2,
                "cam raw buffer must hold two full-length NVS credentials");
-_Static_assert(CAM_AUTH_ENC_MAX >= 4 * ((CAM_AUTH_RAW_MAX + 2) / 3),
-               "cam base64 buffer must hold the full raw pair");
-_Static_assert(sizeof(s_auth) >= sizeof("Basic ") + CAM_AUTH_ENC_MAX,
+_Static_assert(CAM_AUTH_ENC_MAX >= 4 * ((2 * APP_CRED_MAX_LEN + 3) / 3) + 1,
+               "cam base64 buffer must hold the full raw pair and its NUL");
+_Static_assert(sizeof(s_auth) >= sizeof("Basic ") + 4 * ((2 * APP_CRED_MAX_LEN + 3) / 3) + 1,
                "cam auth buffer must hold the full base64 pair");
 static response_t s_overview;
 static uint8_t *s_jpeg;
