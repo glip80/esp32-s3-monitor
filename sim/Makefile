@@ -72,7 +72,7 @@ LVGL_OBJ := $(patsubst $(LVGL_DIR)/src/%.c,$(BUILD)/lvgl/%.o,$(LVGL_SRC))
 
 vpath %.c $(sort $(dir $(APP_SRC)))
 
-.PHONY: all run shot check clean FORCE ai-test audio-test console-test
+.PHONY: all run shot check clean FORCE ai-test audio-test console-test app-creds-test
 
 # $(SIM_SDKCONFIG) above is the first rule in the file, so without this the
 # default goal would be a header instead of the binary.
@@ -104,10 +104,21 @@ $(BUILD)/audio_spectrum_test: tests/audio_spectrum_test.c ../main/bsp/audio_spec
 # be proven on the host: the splitter cases are the ones a typed command
 # actually takes, and the policy cases pin what `wifi clear` means across a
 # reboot (a stored empty SSID is offline, even with an sdkconfig seed).
-console-test: $(BUILD)/console_line_test $(BUILD)/wifi_creds_test $(BUILD)/ota_switch_test
+console-test: $(BUILD)/console_line_test $(BUILD)/wifi_creds_test $(BUILD)/ota_switch_test $(BUILD)/app_creds_test
 	@./$(BUILD)/console_line_test
 	@./$(BUILD)/wifi_creds_test
 	@./$(BUILD)/ota_switch_test
+	@./$(BUILD)/app_creds_test
+
+# The credential name/value policy is a pure header: the host test includes only
+# app_creds_common.h, so neither NVS nor ESP-IDF is pulled into the host build.
+app-creds-test: $(BUILD)/app_creds_test
+	@./$(BUILD)/app_creds_test
+
+$(BUILD)/app_creds_test: tests/app_creds_test.c ../main/net/app_creds_common.h
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g -Wall -Wextra -I../main -I../main/net -o $@ \
+	    tests/app_creds_test.c
 
 $(BUILD)/ota_switch_test: tests/ota_switch_test.c ../main/ota_switch.c ../main/ota_switch.h
 	@mkdir -p $(dir $@)

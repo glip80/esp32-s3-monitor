@@ -17,6 +17,7 @@ idf_component_register(
         "bsp/audio_spectrum.c"
         "net/monitor_wifi.c"
         "net/wifi_creds.c"
+        "net/app_creds.c"
         "net/monitor_remote.c"
         "net/mac_poll.c"
         "net/weather.c"
