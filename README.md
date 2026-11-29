@@ -352,7 +352,7 @@ only when the device set changes, and the age line updates in place.
 | Setting | Default |
 |---|---|
 | `MONITOR_HA_URL` | empty — e.g. `http://homeassistant.local:8123` |
-| `MONITOR_HA_TOKEN` | empty — *Profile → Security → Long-lived access tokens* |
+| `ha-token` (NVS) | unset — *Profile → Security → Long-lived access tokens*, set with `secret ha-token <value>` |
 | `MONITOR_HA_PERIOD_S` | `30` |
 
 `/api/states` does not carry `entity_category`, so housekeeping entities are
@@ -360,8 +360,10 @@ dropped by id suffix (`_child_lock`, `_backlight`, `_update`, `_pre_release`,
 `_do_not_disturb`) before the rest is ranked. Only the first 32 survive into
 PSRAM.
 
-The token is a bearer credential for the whole instance: it belongs in
-`sdkconfig` (gitignored), never in `sdkconfig.defaults` or a shared copy.
+The token is a bearer credential for the whole instance: it lives in NVS, set
+with `secret ha-token <value>` on the console or from the board-creds file. It is
+never a build setting, so it appears in neither `sdkconfig` nor
+`sdkconfig.defaults`.
 ## AI chat
 
 The **AI** tab talks to a local [oMLX](https://omlx.ai) server and puts an animated orb
@@ -381,8 +383,9 @@ model load.
   feed it.
 - **Defaults:** no URL — `make provision` writes `ESP32_AI_URL` into
   `MONITOR_AI_URL` (oMLX listens on 8088, not 8000); the model is
-  `Qwen3.6-35B-A3B-OptiQ-4bit`. The key is `~/.omlx/lan_api_key.txt`; empty URL or key
-  leaves the tab saying `OFFLINE - NO oMLX`.
+  `Qwen3.6-35B-A3B-OptiQ-4bit`. The bearer key is read from
+  `~/.omlx/lan_api_key.txt` into the board-creds payload and stored in NVS as
+  `ai-key`; empty URL or key leaves the tab saying `OFFLINE - NO oMLX`.
 - Full protocol, memory budget and limits: [`docs/ai-chat.md`](docs/ai-chat.md).
 
 ![AI tab](docs/ai-chat.png)
@@ -414,13 +417,13 @@ camera (decoded) plus the JPEG body.
 | Setting | Default |
 |---|---|
 | `MONITOR_CAM_URL` | empty — e.g. `http://192.168.1.x:8099` |
-| `MONITOR_CAM_USER` | empty — same as the dashboard `DASH_USER` |
-| `MONITOR_CAM_PASSWORD` | empty — same as `DASH_PASSWORD` |
+| `cam-user` (NVS) | unset — same as the dashboard `DASH_USER` |
+| `cam-pass` (NVS) | unset — same as `DASH_PASSWORD` |
 | `MONITOR_CAM_PERIOD_S` | `15` |
 
-The dashboard password sits in `sdkconfig` (gitignored) like the Home Assistant
-token. Up to six cameras are kept; the 2×2 grid shows the first four and scrolls
-when there are more.
+The dashboard credentials live in NVS like the Home Assistant token. Up to six
+cameras are kept; the 2×2 grid shows the first four and scrolls when there are
+more.
 
 ## Mac metrics (MAC tab)
 
@@ -482,27 +485,33 @@ either.
 make menuconfig     # Monitor dashboard ->
 ```
 
-Credentials do not have to be typed into `menuconfig` for every build. They live
-in a 0600 file outside the repository, `~/.config/esp32-s3-monitor/secrets.env`,
-which `~/.zshrc` sources, and `make provision` carries them into the gitignored
-`sdkconfig`:
+Non-secret settings do not have to be typed into `menuconfig` for every build.
+They live in a 0600 file outside the repository,
+`~/.config/esp32-s3-monitor/secrets.env`, which `~/.zshrc` sources, and
+`make provision` carries them into the gitignored `sdkconfig`. Credentials are
+never compiled in: the same run writes them to a mode-600 payload for the serial
+console (see below).
 
 ```sh
 make provision                  # write what is set, skip what is not
-make provision ARGS=--check     # report only: symbols and lengths, never values
+make provision ARGS=--check     # report only; writes nothing, never prints values
 ```
 
-It maps `ESP32_WIFI_SSID` / `ESP32_WIFI_PASSWORD` onto `MONITOR_WIFI_SSID` /
-`MONITOR_WIFI_PASSWORD`, `ESP32_HA_URL` / `HASS_TOKEN` onto `MONITOR_HA_URL` /
-`MONITOR_HA_TOKEN`, `ESP32_CAM_URL` / `ESP32_CAM_USER` / `ESP32_CAM_PASSWORD`
-onto `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD`, `ESP32_AI_URL`
-onto `MONITOR_AI_URL`, `ESP32_TZ` onto `MONITOR_TZ`, and reads the oMLX key from
-`~/.omlx/lan_api_key.txt` into `MONITOR_AI_KEY`. `sdkconfig.defaults` is never touched — it is committed.
+Only non-secrets reach `sdkconfig`: `ESP32_WIFI_SSID` → `MONITOR_WIFI_SSID`,
+`ESP32_HA_URL` → `MONITOR_HA_URL`, `ESP32_CAM_URL` → `MONITOR_CAM_URL`,
+`ESP32_AI_URL` → `MONITOR_AI_URL`, `ESP32_TZ` → `MONITOR_TZ`. There is no build-time
+password, token, user or API key. The five credentials (`ha-token`, `cam-user`,
+`cam-pass`, `ai-key`, `panel-token`) are written as `name=value` lines to
+`--board-creds-file`, defaulting to
+`~/.config/esp32-s3-monitor/board-creds.env`; `ai-key` falls back to
+`~/.omlx/lan_api_key.txt` and `panel-token` is shared with the hub's
+`backend/.env`. `sdkconfig.defaults` is never touched — it is committed.
 
-Wi-Fi now lives in NVS: flash once, then `wifi <ssid> [pass]` on the console.
-`make provision` still seeds the first boot from `sdkconfig`; once a record has
-been stored, NVS wins and the `sdkconfig` value is only the fallback for a board
-whose NVS has never held an SSID.
+Wi-Fi credentials live in NVS: flash once, then `wifi <ssid> [pass]` on the
+console. `make provision` seeds only the first-boot SSID from `sdkconfig`; there
+is no password seed, so an unprovisioned board joins it as an open network or
+stays offline. Once a record has been stored, NVS wins and the SSID seed is only
+the fallback for a board whose NVS has never held one.
 
 `wifi clear` stores an empty credential rather than deleting it, so a cleared
 board stays offline across reboots even when `sdkconfig` still carries a seed.
@@ -536,14 +545,19 @@ after the space following `secret`, nothing is echoed until Enter, and neither
 the value nor the completed line is logged. Backspace still edits the hidden
 value, silently.
 
-For unattended provisioning, put the five values in a mode-600
-`name=value` file and push them over the same serial port:
+For unattended provisioning, `make provision` writes the five values as a
+mode-600 `name=value` file; push that payload over the same serial port:
 
 ```sh
-chmod 600 ~/.config/esp32-s3-monitor/board-creds.env
+make provision                          # writes sdkconfig, backend/.env and board-creds.env
 make provision-board PORT=/dev/cu.wchusbserial1420
 # or: python3 tools/push_creds.py --port /dev/cu.wchusbserial1420 --payload FILE --baud 115200
 ```
+
+The payload path is `~/.config/esp32-s3-monitor/board-creds.env` by default;
+`make provision ARGS="--board-creds-file /path/to/file"` changes it. It is
+created with mode 600 and is never committed. `make provision ARGS=--check`
+writes none of the three files.
 
 The file uses the hyphenated names from `secret list` (`ha-token`, `cam-user`,
 `cam-pass`, `ai-key`, `panel-token`), one `name=value` per line; blank lines and
@@ -555,8 +569,8 @@ including in an exception. It needs `pyserial`; `make ports` uses the same
 environment. A name that is unknown or duplicated, an empty or 256-byte value,
 and a payload that is not mode 600 are all refused before the port is opened.
 
-- `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — the first-boot seed; empty
-  means the board boots offline until `wifi <ssid> [pass]` runs.
+- `MONITOR_WIFI_SSID` — the first-boot SSID seed only; there is no password
+  seed. Empty means the board boots offline until `wifi <ssid> [pass]` runs.
 - `MONITOR_DASHBOARD_NAME` — the name in the panel header and the web page
   title, default `Monitor`.
 - `MONITOR_REMOTE_URL` — any URL returning a JSON object, for example
@@ -564,11 +578,12 @@ and a payload that is not mode 600 are all refused before the port is opened.
 - `MONITOR_REMOTE_KEY` — the numeric field to show (searched at the top level
   and one level deep, so `{"host":{"cpu":12.3}}` works with key `cpu`).
 - `MONITOR_REMOTE_PERIOD_S` — poll interval, default 5 s.
-- `MONITOR_HA_URL` / `MONITOR_HA_TOKEN` / `MONITOR_HA_PERIOD_S` — the devices
-  tab; empty URL or token leaves it showing "Home Assistant offline".
-- `MONITOR_AI_URL` / `MONITOR_AI_KEY` / `MONITOR_AI_MODEL` — the AI tab's oMLX
-  server, its bearer key and the model id. Empty URL or key leaves the tab
-  offline; the key belongs in `sdkconfig`, never in `sdkconfig.defaults`.
+- `MONITOR_HA_URL` / `MONITOR_HA_PERIOD_S` — the devices tab's URL and poll
+  period; the `ha-token` credential is in NVS. Empty URL or token leaves it
+  showing "Home Assistant offline".
+- `MONITOR_AI_URL` / `MONITOR_AI_MODEL` — the AI tab's oMLX server and model id;
+  the bearer key is the NVS credential `ai-key`. Empty URL or key leaves the tab
+  offline; no key is stored in `sdkconfig` or `sdkconfig.defaults`.
 - `MONITOR_AI_PERSONA` / `MONITOR_AI_MAX_TOKENS` / `MONITOR_AI_TIMEOUT_S` — the
   one-phrase persona, the reply budget (120 tokens) and the socket timeout (60 s,
   because a cold model load takes 13–18 s before the first header).
@@ -577,8 +592,9 @@ and a payload that is not mode 600 are all refused before the port is opened.
 - `MONITOR_MACMON_URL` — the `macmon.py` endpoint for the MAC tab, empty means
   the tab stays empty.
 - `MONITOR_MACMON_PERIOD_S` — Mac poll interval, default 2 s.
-- `MONITOR_CAM_URL` / `MONITOR_CAM_USER` / `MONITOR_CAM_PASSWORD` — the
-  cam-dashboard service for the cameras tab; empty URL leaves it empty.
+- `MONITOR_CAM_URL` — the cam-dashboard service for the cameras tab; empty URL
+  leaves it empty. The login credentials are the NVS entries `cam-user` and
+  `cam-pass`.
 - `MONITOR_CAM_PERIOD_S` — camera still interval, default 15 s.
 - `MONITOR_UI_START_MAC` — boot straight into the Mac view instead of the
   dashboard; the tab strip switches either way.
@@ -704,9 +720,9 @@ I wifi: time synchronised: 2026-11-15 10:56:52 (TZ=UTC0)
 
 Known limits:
 
-- Wi-Fi credentials live in `sdkconfig` (gitignored) — set them with
-  `make menuconfig` under *Monitor dashboard* or `make provision`. They are never
-  written to `sdkconfig.defaults`.
+- Only the Wi-Fi SSID seed lives in `sdkconfig` (gitignored) — set it with
+  `make menuconfig` under *Monitor dashboard* or `make provision`. The passphrase
+  is a console value in NVS, and neither is written to `sdkconfig.defaults`.
 - The framebuffer dump holds the console for ~30 s and adds enough memory
   pressure that `DOUBLE_FULL` tear mode can fail to initialise; it is off by
   default and only for bring-up.

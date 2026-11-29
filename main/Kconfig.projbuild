@@ -4,9 +4,8 @@ config MONITOR_WIFI_SSID
     string "Wi-Fi SSID (empty = run offline)"
     default ""
 
-config MONITOR_WIFI_PASSWORD
-    string "Wi-Fi password"
-    default ""
+# There is no build-time Wi-Fi password: use `wifi <ssid> [pass]` on the serial
+# console. The passphrase lives in NVS only and is never compiled into the image.
 
 config MONITOR_DASHBOARD_NAME
     string "Dashboard name (panel header and web page)"
@@ -68,12 +67,9 @@ config MONITOR_HA_URL
         http://homeassistant.local:8123 . The devices tab polls
         <url>/api/states and lists only what is active right now.
 
-config MONITOR_HA_TOKEN
-    string "Home Assistant long-lived access token"
-    default ""
-    help
-        Profile -> Security -> Long-lived access tokens. Keep it out of shared
-        sdkconfig files: this is a bearer token for the whole instance.
+# There is no build-time Home Assistant token: set the long-lived access token
+# with `secret ha-token <value>` on the serial console (or push_creds.py).
+# It is a bearer token for the whole instance, so it is never a build setting.
 
 config MONITOR_HA_PERIOD_S
     int "Home Assistant poll period (seconds)"
@@ -90,18 +86,11 @@ config MONITOR_AI_URL
         another service. `make provision` writes it from ESP32_AI_URL; leave it
         empty and the tab says "OFFLINE - NO oMLX".
 
-config MONITOR_AI_KEY
-    string "oMLX API key"
-    default ""
-    help
-        Required: oMLX rejects requests beyond loopback without a bearer key and
-        this firmware has no keyless mode, so an empty key leaves the tab
-        offline. The LAN key is in ~/.omlx/lan_api_key.txt. Keep it out of
-        shared sdkconfig files.
-
-        Sent as a bearer header over plain HTTP: LAN only, never across the
-        internet, and treat it as a whole-server credential rather than a
-        read-only inference key.
+# There is no build-time oMLX key: set it with `secret ai-key <value>` on the
+# serial console (or push_creds.py). oMLX rejects requests beyond loopback
+# without a bearer key, so an empty key leaves the tab offline. Sent as a bearer
+# header over plain HTTP: LAN only, and a whole-server credential, not a
+# read-only inference key.
 
 config MONITOR_AI_MODEL
     string "Model id"
@@ -171,16 +160,9 @@ config MONITOR_CAM_URL
         <url>/api/overview and pulls one still per online camera from
         <url>/api/frame. Leave empty to keep the cameras tab empty.
 
-config MONITOR_CAM_USER
-    string "CAM dashboard user (empty = anonymous)"
-    default ""
-
-config MONITOR_CAM_PASSWORD
-    string "CAM dashboard password"
-    default ""
-    help
-        The same DASH_USER / DASH_PASSWORD the dashboard's login uses. Keep it
-        in sdkconfig (gitignored), not in sdkconfig.defaults.
+# There are no build-time camera credentials: set the dashboard's DASH_USER /
+# DASH_PASSWORD with `secret cam-user <value>` and `secret cam-pass <value>` on
+# the serial console (or push_creds.py). With no user the feed is anonymous.
 
 config MONITOR_CAM_PERIOD_S
     int "Camera poll period (seconds)"

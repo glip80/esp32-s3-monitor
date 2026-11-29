@@ -2,10 +2,11 @@
  * Wi-Fi credentials of record: the NVS namespace `wifi`, keys `ssid`/`pass`.
  *
  * Same namespace and key names as DeskHUD, so a future migration needs no
- * translation. The build-time CONFIG_MONITOR_WIFI_SSID/_PASSWORD values are
- * only the seed for a board whose NVS has never held an SSID; once a record
- * exists (including the empty record `wifi clear` writes) it is authoritative
- * and survives a power cycle without reflashing.
+ * translation. Only CONFIG_MONITOR_WIFI_SSID is a build-time seed for a board
+ * whose NVS has never held an SSID; there is no password seed, so that SSID is
+ * joined as an open network. Once a record exists (including the empty record
+ * `wifi clear` writes) it is authoritative and survives a power cycle without
+ * reflashing.
  */
 #pragma once
 
