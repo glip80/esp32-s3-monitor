@@ -10,7 +10,7 @@ PORT     ?=
 IDF      = source $(ACTIVATE) >/dev/null 2>&1 && idf.py -B build $(if $(PORT),-p $(PORT),)
 
 .PHONY: help build app flash monitor flash-monitor menuconfig size layout-check layout-self-test clean fullclean erase ports version test sim sim-shot sim-check \
-        provision certs certs-dev macmon-install macmon-status macmon-uninstall macmon-ip \
+        provision provision-board push-creds-test certs certs-dev macmon-install macmon-status macmon-uninstall macmon-ip \
         backend-test backend-up backend-down backend-logs backend-state backend-provision
 
 help:
@@ -20,6 +20,7 @@ help:
 	@echo "make monitor        serial console, Ctrl+] to quit"
 	@echo "make flash-monitor  flash then open the console"
 	@echo "make provision      write firmware sdkconfig and backend/.env from the env"
+	@echo "make provision-board PORT=...  push a mode-600 name=value payload over serial (silent values)"
 	@echo "make ports          list serial ports with their USB IDs"
 	@echo "make macmon-install install the Mac metrics agent (login item, no sudo)"
 	@echo "make macmon-status  is the agent up, and on which URL"
@@ -41,7 +42,7 @@ help:
 	@echo "make sim            run the UI on the host, no flash, no board"
 	@echo "make sim-shot       render one deterministic frame to sim/build/sim-shot.ppm"
 	@echo "make sim-check      assert the simulator still renders and taps"
-	@echo "make test           all four host gates: sim-check, ai-test, audio-test, console-test"
+	@echo "make test           host gates: sim-check, ai-test, audio-test, console-test, push-creds-test"
 	@echo "make erase          erase the whole flash"
 	@echo "make clean          remove build artefacts (keeps sdkconfig)"
 
@@ -61,6 +62,17 @@ flash-monitor:
 # environment by tools/provision.py; see the README's Configure section.
 provision:
 	@python3 tools/provision.py $(ARGS)
+
+# Push the five application credentials over the serial console. The values
+# travel in the payload file and on the wire, never through this shell's argv
+# or its output. Requires pyserial.
+provision-board:
+	@test -n "$(PORT)" || { echo "PORT is required: make provision-board PORT=/dev/cu.wchusbserial1420"; exit 2; }
+	@python3 tools/push_creds.py --port "$(PORT)" \
+	    $(if $(BAUD),--baud "$(BAUD)",) $(if $(PAYLOAD),--payload "$(PAYLOAD)",)
+
+push-creds-test:
+	@python3 tools/test_push_creds.py
 
 menuconfig:
 	@$(IDF) menuconfig
@@ -89,9 +101,11 @@ sim-check:
 
 # Every host-side gate in one place. The four live in sim/Makefile because they
 # link the UI and the pure parsers against the host compiler, not the board.
-# console-test includes ota_switch_test, so the switch helper is CI-protected.
+# console-test includes ota_switch_test, so the switch helper is CI-protected;
+# push-creds-test proves the serial helper never prints a value.
 test:
 	@$(MAKE) -C sim check ai-test audio-test console-test
+	@python3 tools/test_push_creds.py
 
 ports:
 	@source $(ACTIVATE) >/dev/null 2>&1 && python -m serial.tools.list_ports -v || true

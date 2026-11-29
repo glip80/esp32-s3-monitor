@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "app_creds.h"
 #include "bsp_display.h"
 #include "cJSON.h"
 #include "cam_client.h"
@@ -127,6 +128,16 @@ void app_main(void)
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+
+    /* The application credential store shares the NVS flash that was just
+       initialised. Every feed reads its token from here, so a namespace that
+       cannot be opened means those feeds stay offline; booting continues so
+       the serial console remains available for provisioning. */
+    const esp_err_t app_creds_err = app_creds_init();
+    if (app_creds_err != ESP_OK) {
+        ESP_LOGW(TAG, "application credential store unavailable (%s); feeds stay offline",
+                 esp_err_to_name(app_creds_err));
+    }
 
     /* Before any parser: see json_psram_init(). */
     json_psram_init();

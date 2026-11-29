@@ -72,7 +72,7 @@ LVGL_OBJ := $(patsubst $(LVGL_DIR)/src/%.c,$(BUILD)/lvgl/%.o,$(LVGL_SRC))
 
 vpath %.c $(sort $(dir $(APP_SRC)))
 
-.PHONY: all run shot check clean FORCE ai-test audio-test console-test app-creds-test app-creds-nvs-test
+.PHONY: all run shot check clean FORCE ai-test audio-test console-test console-echo-test app-creds-test app-creds-nvs-test
 
 # $(SIM_SDKCONFIG) above is the first rule in the file, so without this the
 # default goal would be a header instead of the binary.
@@ -104,12 +104,22 @@ $(BUILD)/audio_spectrum_test: tests/audio_spectrum_test.c ../main/bsp/audio_spec
 # be proven on the host: the splitter cases are the ones a typed command
 # actually takes, and the policy cases pin what `wifi clear` means across a
 # reboot (a stored empty SSID is offline, even with an sdkconfig seed).
-console-test: $(BUILD)/console_line_test $(BUILD)/wifi_creds_test $(BUILD)/ota_switch_test $(BUILD)/app_creds_test $(BUILD)/app_creds_nvs_test
+console-test: $(BUILD)/console_line_test $(BUILD)/console_echo_test $(BUILD)/wifi_creds_test $(BUILD)/ota_switch_test $(BUILD)/app_creds_test $(BUILD)/app_creds_nvs_test
 	@./$(BUILD)/console_line_test
+	@./$(BUILD)/console_echo_test
 	@./$(BUILD)/wifi_creds_test
 	@./$(BUILD)/ota_switch_test
 	@./$(BUILD)/app_creds_test
 	@./$(BUILD)/app_creds_nvs_test
+
+# The echo rule is a pure predicate on console.h: it decides when a typed
+# `secret <name> <value>` value must stop being echoed, without a board.
+console-echo-test: $(BUILD)/console_echo_test
+	@./$(BUILD)/console_echo_test
+
+$(BUILD)/console_echo_test: tests/console_echo_test.c ../main/console.h
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -g -Wall -Wextra -I../main -o $@ tests/console_echo_test.c
 
 # The credential name/value policy is a pure header: the host test includes only
 # app_creds_common.h, so neither NVS nor ESP-IDF is pulled into the host build.

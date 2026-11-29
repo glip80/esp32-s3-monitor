@@ -521,15 +521,37 @@ python3 -m serial.tools.miniterm /dev/cu.wchusbserial* 115200 --raw
 |---|---|
 | `wifi <ssid> [pass]` | join and store in NVS; ssid 1–32 chars, pass 0–63 (none = open network). On a board that booted offline, reboot afterwards so the HTTP, weather, Home Assistant, Mac and camera feeds start |
 | `wifi clear` | store an empty credential: offline across reboots, and it takes precedence over the `sdkconfig` seed until `factory-reset` |
+| `secret list` | list the five credential names; never prints values |
+| `secret <name> <value>` | store a credential (1–255 bytes, no CR/LF); the value is **not echoed** as you type |
+| `secret <name> clear` | clear a credential; the empty record survives a reboot |
 | `status` | firmware, wifi state / ssid / ip / rssi / time, heap, running slot |
 | `heap` | internal free, largest internal block, PSRAM free, console stack high-water mark |
 | `reboot` | restart the board |
 | `factory-reset yes` | erase NVS (Wi-Fi and every other setting) and restart; the image's `sdkconfig` Wi-Fi seed applies again |
 | `help` | the command list |
 
-The console echoes what you type, passphrase included — it goes to the terminal
-and is never logged. Where that matters, provision with `make provision`, or
-from a terminal that does not keep a transcript.
+The console echoes ordinary input, including a Wi-Fi passphrase; it goes to the
+terminal and is never logged. A `secret <name> <value>` value is the exception:
+after the space following `secret`, nothing is echoed until Enter, and neither
+the value nor the completed line is logged. Backspace still edits the hidden
+value, silently.
+
+For unattended provisioning, put the five values in a mode-600
+`name=value` file and push them over the same serial port:
+
+```sh
+chmod 600 ~/.config/esp32-s3-monitor/board-creds.env
+make provision-board PORT=/dev/cu.wchusbserial1420
+# or: python3 tools/push_creds.py --port /dev/cu.wchusbserial1420 --payload FILE --baud 115200
+```
+
+The file uses the hyphenated names from `secret list` (`ha-token`, `cam-user`,
+`cam-pass`, `ai-key`, `panel-token`), one `name=value` per line; blank lines and
+`#` comments are skipped. Values containing spaces are sent as one quoted
+console token. The helper prints only `ok`/`error` and the name — never a value,
+including in an exception. It needs `pyserial`; `make ports` uses the same
+environment. A name that is unknown or duplicated, an empty or 256-byte value,
+and a payload that is not mode 600 are all refused before the port is opened.
 
 - `MONITOR_WIFI_SSID` / `MONITOR_WIFI_PASSWORD` — the first-boot seed; empty
   means the board boots offline until `wifi <ssid> [pass]` runs.

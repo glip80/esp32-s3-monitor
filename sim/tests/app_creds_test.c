@@ -76,6 +76,10 @@ int main(void)
     check_name("ai-key", APP_CRED_AI_KEY);
     check_name("panel-token", APP_CRED_PANEL_TOKEN);
     check_bad_name("not-a-credential");
+    /* The console spellings above are the only public names: the underscored
+       NVS keys are an implementation detail and must not be accepted. */
+    check_bad_name("panel_token");
+    check_bad_name("cam_pass");
     check_null_name();
 
     char valid_255[APP_CRED_MAX_LEN + 2];
