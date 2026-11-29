@@ -1,11 +1,16 @@
 /*
  * On-board HTTP service.
  *
- * Three endpoints, no authentication (LAN appliance, see docs/ota.md):
+ * Three endpoints, all behind the provisioned panel token:
  *   GET  /             dashboard page: live values + firmware upload
  *   GET  /api/metrics  the same values as JSON, also usable as a peer's REMOTE
  *                      source (point MONITOR_REMOTE_URL at it and pick a key)
  *   POST /update       raw .bin body, streamed into the inactive OTA slot
+ *
+ * Every route requires the NVS panel token in an `X-Panel-Token` header; a
+ * missing or wrong value gets 401 with `WWW-Authenticate: Bearer` before any
+ * body is read or partition is looked up. An unset token refuses even the
+ * dashboard page, and there is no build-time fallback token.
  */
 #pragma once
 

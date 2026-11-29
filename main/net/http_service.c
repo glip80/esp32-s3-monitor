@@ -12,9 +12,11 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "app_creds.h"
 #include "cam_client.h"
 #include "mac_stats.h"
 #include "metrics.h"
+#include "token_check.h"
 
 static const char *TAG = "http";
 
@@ -60,11 +62,55 @@ static void reboot_task(void *arg)
     esp_restart();
 }
 
+/* Same spelling on the way in and on the way out; the dashboard will send this
+   header once the browser-side prompt is wired up. */
+#define PANEL_TOKEN_HEADER "X-Panel-Token"
+
+/* An absent, empty or oversized token fails closed: app_creds_get() rejects an
+   empty NVS record, so a board that was never provisioned refuses every caller,
+   including the dashboard. Both buffers are wiped on every path. */
+static bool panel_token_ok(httpd_req_t *req)
+{
+    char expected[APP_CRED_MAX_LEN + 1] = {0};
+    char got[APP_CRED_MAX_LEN + 1] = {0};
+    bool allowed = false;
+
+    if (app_creds_get(APP_CRED_PANEL_TOKEN, expected, sizeof(expected))) {
+        const size_t hdr_len = httpd_req_get_hdr_value_len(req, PANEL_TOKEN_HEADER);
+        if (hdr_len > 0 && hdr_len <= APP_CRED_MAX_LEN &&
+            httpd_req_get_hdr_value_str(req, PANEL_TOKEN_HEADER, got,
+                                        sizeof(got)) == ESP_OK) {
+            allowed = token_check_equal((const uint8_t *)expected, strlen(expected),
+                                        (const uint8_t *)got, hdr_len);
+        }
+    }
+
+    memset(expected, 0, sizeof(expected));
+    memset(got, 0, sizeof(got));
+    return allowed;
+}
+
+static bool require_panel_token(httpd_req_t *req)
+{
+    if (panel_token_ok(req)) {
+        return true;
+    }
+    httpd_resp_set_status(req, "401 Unauthorized");
+    httpd_resp_set_hdr(req, "WWW-Authenticate", "Bearer");
+    httpd_resp_sendstr(req, "panel token required");
+    ESP_LOGW(TAG, "rejected request without a valid panel token");
+    return false;
+}
+
 /* ------------------------------------------------------------------------- */
 /* GET /api/metrics                                                           */
 /* ------------------------------------------------------------------------- */
 static esp_err_t api_metrics_get(httpd_req_t *req)
 {
+    if (!require_panel_token(req)) {
+        return ESP_FAIL;
+    }
+
     static char json[1024];
     monitor_metrics_lock();
     const monitor_snapshot_t *s = monitor_metrics_snapshot();
@@ -261,6 +307,10 @@ static const char PAGE_BODY[] =
 
 static esp_err_t index_get(httpd_req_t *req)
 {
+    if (!require_panel_token(req)) {
+        return ESP_FAIL;
+    }
+
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 
@@ -290,6 +340,10 @@ static esp_err_t index_get(httpd_req_t *req)
 /* ------------------------------------------------------------------------- */
 static esp_err_t ota_post(httpd_req_t *req)
 {
+    if (!require_panel_token(req)) {
+        return ESP_FAIL;
+    }
+
     const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
     if (target == NULL) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no OTA slot");
