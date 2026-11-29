@@ -9,8 +9,10 @@ are never written to stdout, stderr or an exception message.
 The payload must be mode 600. Names are the firmware's hyphenated console names
 (`ha-token`, `cam-user`, `cam-pass`, `ai-key`, `panel-token`); the underscored
 NVS keys are an internal detail and are refused. Blank lines and `#` comments
-are skipped. A value with spaces or tabs is sent as one quoted console token;
-a value containing a double quote cannot be represented and is refused.
+are skipped. A value with spaces is sent as one quoted console token. Values
+must be printable ASCII (0x20..0x7E): the console drops tabs, control bytes and
+high bytes, so accepting them would store a mangled secret and still report
+success. A double quote cannot be represented and is refused.
 
 `--help` needs no port and does not import pyserial. pyserial is imported only
 when the port is actually opened, so the offline host tests need no dependency.
@@ -32,6 +34,11 @@ INTER_LINE_DELAY_S = 0.05
 
 class PayloadError(ValueError):
     """A payload line cannot be sent safely; the message names no value."""
+
+
+def console_safe(value):
+    """True when the console byte loop carries every byte of value unchanged."""
+    return all(0x20 <= ord(character) <= 0x7e for character in value)
 
 
 def parse_payload(text):
@@ -58,6 +65,11 @@ def parse_payload(text):
             raise PayloadError("line %d: value length out of range" % lineno)
         if "\r" in value or "\n" in value:
             raise PayloadError("line %d: value contains a line break" % lineno)
+        if not console_safe(value):
+            raise PayloadError(
+                "line %d: value must be printable ASCII (no tab, control or "
+                "non-ASCII byte)" % lineno
+            )
         # Validate the exact command we will send, so a value the console
         # cannot split as one token is refused before the port is opened.
         build_command(name, value)
@@ -67,9 +79,9 @@ def parse_payload(text):
 
 def build_command(name, value):
     """Render one console command. The caller must have validated both."""
-    if '"' in value:
-        raise PayloadError("value contains a double quote")
-    token = '"%s"' % value if (" " in value or "\t" in value) else value
+    if not console_safe(value) or '"' in value:
+        raise PayloadError("value must be printable ASCII without a double quote")
+    token = '"%s"' % value if " " in value else value
     return "secret %s %s\r" % (name, token)
 
 

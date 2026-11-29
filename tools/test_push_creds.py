@@ -79,12 +79,26 @@ class ParsePayloadTest(unittest.TestCase):
             push_creds.parse_payload("ha-token=%s\n" % ("x" * 256))
         self.assertNotIn("x" * 256, str(caught.exception))
 
-    def test_255_byte_limit_counts_utf8_bytes_not_characters(self):
-        # 128 two-byte characters are 256 bytes on the wire even though the
-        # Python string is only 128 characters long.
-        value = "é" * 128
+    def test_rejects_tab_in_value(self):
+        # console_task drops 0x09, so a tab would silently change the value.
+        with self.assertRaises(push_creds.PayloadError) as caught:
+            push_creds.parse_payload("ha-token=abc\tdef\n")
+        self.assertNotIn("abc", str(caught.exception))
+
+    def test_rejects_non_ascii_value(self):
+        # console_task drops every byte outside 0x20..0x7e.
+        with self.assertRaises(push_creds.PayloadError) as caught:
+            push_creds.parse_payload("ha-token=café\n")
+        self.assertNotIn("café", str(caught.exception))
+
+    def test_rejects_control_byte_in_value(self):
+        with self.assertRaises(push_creds.PayloadError) as caught:
+            push_creds.parse_payload("ha-token=abc\x7fdef\n")
+        self.assertNotIn("abc", str(caught.exception))
+
+    def test_rejects_unprintable_value_directly(self):
         with self.assertRaises(push_creds.PayloadError):
-            push_creds.parse_payload("ha-token=%s\n" % value)
+            push_creds.build_command("ha-token", "abc\tdef")
 
     def test_rejects_line_without_equals(self):
         with self.assertRaises(push_creds.PayloadError):

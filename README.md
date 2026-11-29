@@ -548,7 +548,9 @@ make provision-board PORT=/dev/cu.wchusbserial1420
 The file uses the hyphenated names from `secret list` (`ha-token`, `cam-user`,
 `cam-pass`, `ai-key`, `panel-token`), one `name=value` per line; blank lines and
 `#` comments are skipped. Values containing spaces are sent as one quoted
-console token. The helper prints only `ok`/`error` and the name — never a value,
+console token; values must be printable ASCII (0x20–0x7E), because the console
+drops tabs, control bytes and non-ASCII bytes. The helper prints only
+`ok`/`error` and the name — never a value,
 including in an exception. It needs `pyserial`; `make ports` uses the same
 environment. A name that is unknown or duplicated, an empty or 256-byte value,
 and a payload that is not mode 600 are all refused before the port is opened.

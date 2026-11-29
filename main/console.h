@@ -19,8 +19,18 @@ extern "C" {
 static inline bool console_secret_value_start(const char *line, size_t len, char byte)
 {
     static const char word[] = "secret";
-    return byte == ' ' && line != NULL && len == sizeof(word) - 1 &&
-           memcmp(line, word, sizeof(word) - 1) == 0;
+    if (line == NULL || (byte != ' ' && byte != '\t')) {
+        return false;
+    }
+    /* console_line_split() skips leading whitespace and treats both space and
+       tab as separators. Only a line whose first token is exactly "secret" is
+       entering a value, whatever padding preceded it. */
+    size_t start = 0;
+    while (start < len && (line[start] == ' ' || line[start] == '\t')) {
+        ++start;
+    }
+    return len - start == sizeof(word) - 1 &&
+           memcmp(line + start, word, sizeof(word) - 1) == 0;
 }
 
 /**

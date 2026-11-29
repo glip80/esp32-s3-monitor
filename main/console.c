@@ -424,9 +424,11 @@ static void console_task(void *arg)
     size_t len = 0;
     bool last_was_cr = false;
     bool overflow = false;
-    /* Set by the space after the word "secret" and cleared on Enter or on an
-       overlong line. While set, the value is collected but never echoed and
-       backspace edits it silently; the command word itself still echoes. */
+    /* Latched when whitespace ends the "secret" token and cleared only on
+       Enter. Backspace and overflow must not release it: after overflow the
+       user can backspace below the limit and keep typing the same value.
+       While set, the value is collected but never echoed, and backspace edits
+       it silently; the command word itself still echoes. */
     bool suppress_echo = false;
 
     repl_write("\r\nconsole: type help\r\n> ");
@@ -487,9 +489,8 @@ static void console_task(void *arg)
             } else if (!overflow) {
                 repl_write("\a"); /* BEL: the line is at its limit */
                 overflow = true;
-                /* The overlong line is refused, so the value will never be
-                   handled; stop treating later bytes as secret input. */
-                suppress_echo = false;
+                /* Keep suppress_echo latched: the user may backspace below the
+                   limit and continue the same hidden value. */
             }
         }
         /* Other control bytes are dropped: the console has no escape parser

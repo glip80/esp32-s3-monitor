@@ -31,7 +31,13 @@ int main(void)
 {
     expect("exact word then space starts a value", "secret", 6, ' ', true);
     expect("word then other printable byte", "secret", 6, 'x', false);
-    expect("word then tab is not the trigger", "secret", 6, '\t', false);
+    /* console_line_split() skips leading whitespace and treats tab as a
+       separator, so both spellings are valid commands and both must hide. */
+    expect("word then tab starts a value", "secret", 6, '\t', true);
+    expect("leading space then word starts a value", " secret", 7, ' ', true);
+    expect("leading tab then word starts a value", "\tsecret", 7, '\t', true);
+    expect("two leading spaces then word", "  secret", 8, '\t', true);
+    expect("leading space before another command", " status", 7, ' ', false);
     expect("case-sensitive word", "Secret", 6, ' ', false);
     expect("longer word is not the trigger", "secrets", 7, ' ', false);
     expect("shorter word is not the trigger", "secre", 5, ' ', false);
