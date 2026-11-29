@@ -48,6 +48,17 @@ static void check_bad_name(const char *name)
     report(label, !ok && got == APP_CRED_COUNT);
 }
 
+static void check_null_name(void)
+{
+    app_cred_id_t got = APP_CRED_COUNT;
+    const bool ok = app_creds_from_name(NULL, &got);
+
+    /* No %s on name: it is NULL on purpose and passing it to %s is undefined. */
+    char label[80];
+    snprintf(label, sizeof(label), "NULL name rejected -> id %d", (int)got);
+    report(label, !ok && got == APP_CRED_COUNT);
+}
+
 static void check_value(const char *label, const char *value, bool want)
 {
     const bool got = app_creds_value_valid(value);
@@ -65,6 +76,7 @@ int main(void)
     check_name("ai-key", APP_CRED_AI_KEY);
     check_name("panel-token", APP_CRED_PANEL_TOKEN);
     check_bad_name("not-a-credential");
+    check_null_name();
 
     char valid_255[APP_CRED_MAX_LEN + 2];
     memset(valid_255, 'x', APP_CRED_MAX_LEN);
