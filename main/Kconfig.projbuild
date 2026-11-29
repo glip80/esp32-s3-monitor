@@ -174,10 +174,12 @@ config MONITOR_HTTPS_ENABLE
     default y
     help
         Starts a TLS server once the link is up, using the local CA and board
-        leaf embedded from main/net/certs/ at build time. Every route requires
-        the panel token in an X-Panel-Token header; generate the token on the
-        hub and store it on the board with `secret panel-token <value>` on the
-        serial console. An unset token refuses every caller, including the page.
+        leaf embedded from main/net/certs/ at build time. GET / serves only the
+        static HTML shell anonymously so a first-time browser can enter the
+        token. GET /api/metrics and POST /update require the panel token in an
+        X-Panel-Token header; generate the token on the hub and store it on the
+        board with `secret panel-token <value>` on the serial console. An unset
+        token refuses both data and OTA requests.
 
 config MONITOR_HTTPS_PORT
     int "HTTPS port"
