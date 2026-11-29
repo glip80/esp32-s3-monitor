@@ -203,9 +203,9 @@ void app_main(void)
     if (!have_net) {
         ESP_LOGW(TAG, "no Wi-Fi configured: local metrics only");
     } else {
-#if CONFIG_MONITOR_HTTP_ENABLE
+#if CONFIG_MONITOR_HTTPS_ENABLE
         if (http_service_start() != ESP_OK) {
-            ESP_LOGW(TAG, "HTTP service unavailable; OTA is off");
+            ESP_LOGW(TAG, "HTTPS service unavailable; OTA is off");
         }
 #endif
 

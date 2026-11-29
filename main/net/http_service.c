@@ -6,6 +6,7 @@
 
 #include "esp_app_desc.h"
 #include "esp_http_server.h"
+#include "esp_https_server.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
@@ -21,6 +22,15 @@
 static const char *TAG = "http";
 
 static httpd_handle_t s_server;
+
+/* Embedded by main/CMakeLists.txt. EMBED_TXTFILES appends a NUL to each file.
+   Symbols use the basename, not the net/certs/ path. */
+extern const unsigned char ca_crt_start[] asm("_binary_ca_crt_start");
+extern const unsigned char ca_crt_end[]   asm("_binary_ca_crt_end");
+extern const unsigned char board_crt_start[] asm("_binary_board_crt_start");
+extern const unsigned char board_crt_end[]   asm("_binary_board_crt_end");
+extern const unsigned char board_key_start[] asm("_binary_board_key_start");
+extern const unsigned char board_key_end[]   asm("_binary_board_key_end");
 
 /* ------------------------------------------------------------------------- */
 /* Helpers                                                                    */
@@ -272,8 +282,25 @@ static const char PAGE_BODY[] =
     "const num=(v,d)=>v==null?'--':Number(v).toFixed(d);"
     "const hms=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60);"
     "return h?h+'h '+m+'m':m+'m '+(s%60)+'s'};"
+    "const msg=(t,bad)=>{$('msg').textContent=t;$('msg').className='msg'+(bad?' bad':'')};"
+    /* sessionStorage is cleared when the tab closes: the token never outlives
+       the browser session, and a reload in the same tab does not ask again. */
+    "let token=sessionStorage.getItem('panel-token')||'';"
+    "let timer=0;"
+    "const askToken=()=>{"
+    "const t=prompt('Panel token (generate it on the hub):',token);"
+    "if(t===null){msg('a panel token is required',1);return false;}"
+    "token=t.trim();if(!token){msg('a panel token is required',1);return false;}"
+    "sessionStorage.setItem('panel-token',token);return true;"
+    "};"
+    "const rejected=()=>{clearInterval(timer);"
+    "sessionStorage.removeItem('panel-token');token='';"
+    "msg('panel token rejected - reload and enter the token from the hub',1);"
+    "$('link').textContent='token rejected';$('dot').className='dot'};"
     "async function tick(){try{"
-    "const r=await fetch('/api/metrics',{cache:'no-store'});"
+    "const r=await fetch('/api/metrics',{cache:'no-store',"
+    "headers:{'X-Panel-Token':token}});"
+    "if(r.status===401){rejected();return;}"
     "if(!r.ok)throw 0;const j=await r.json();"
     "$('temp').textContent=num(j.temperature_c,1);"
     "$('heap').textContent=num(j.heap_free_kb,0);"
@@ -285,17 +312,20 @@ static const char PAGE_BODY[] =
     "$('nextslot').textContent=j.next_partition+' ('+j.slot_kb+' KiB)';"
     "$('dot').className='dot'+(j.wifi?' ok':'');"
     "}catch(e){$('link').textContent='offline';$('dot').className='dot'}}"
-    "setInterval(tick,2000);tick();"
-    "const msg=(t,bad)=>{$('msg').textContent=t;$('msg').className='msg'+(bad?' bad':'')};"
+    "if(!token)askToken();"
+    "timer=setInterval(tick,2000);tick();"
     "$('up').onclick=()=>{"
     "const f=$('file').files[0];if(!f){msg('choose a firmware .bin first',1);return;}"
+    "if(!token&&!askToken())return;"
     "const x=new XMLHttpRequest();x.open('POST','/update');"
     "x.setRequestHeader('Content-Type','application/octet-stream');"
+    "x.setRequestHeader('X-Panel-Token',token);"
     "$('up').disabled=true;$('bar').style.width='0';"
     "x.upload.onprogress=e=>{if(e.lengthComputable){"
     "$('bar').style.width=(e.loaded/e.total*100).toFixed(0)+'%';"
     "msg('sending '+(e.loaded/1048576).toFixed(2)+' of '+(e.total/1048576).toFixed(2)+' MiB')}};"
     "x.onload=()=>{"
+    "if(x.status===401){rejected();$('up').disabled=false;return;}"
     "if(x.status===200){$('bar').style.width='100%';"
     "msg('flashed, rebooting. The page reconnects on its own.');"
     "setTimeout(()=>location.reload(),12000);}"
@@ -481,19 +511,37 @@ esp_err_t http_service_start(void)
         return ESP_OK;
     }
 
-    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.server_port = CONFIG_MONITOR_HTTP_PORT;
-    cfg.max_open_sockets = 4;
-    cfg.lru_purge_enable = true;
-    cfg.recv_wait_timeout = 20;
-    cfg.send_wait_timeout = 20;
-    cfg.stack_size = 8192;
-    cfg.uri_match_fn = httpd_uri_match_wildcard;
+    /* ca.crt is the trust anchor clients install. IDF 5.x would read a
+       cacert_pem assignment as a CLIENT CA and demand mTLS, so it is not given
+       to the listener; keep the embedded blob referenced (and non-empty) so it
+       ships in the image instead of being dropped by section GC. */
+    if ((const unsigned char *)ca_crt_end <= (const unsigned char *)ca_crt_start) {
+        ESP_LOGE(TAG, "embedded CA bundle is empty");
+        return ESP_FAIL;
+    }
 
-    esp_err_t err = httpd_start(&s_server, &cfg);
+    httpd_ssl_config_t cfg = HTTPD_SSL_CONFIG_DEFAULT();
+    /* IDF 5.x names the secure listener port `port_secure`; httpd_ssl_start()
+       copies it into httpd.server_port. `cacert_pem` is the CLIENT CA in this
+       version: setting it would make the listener demand a client certificate
+       from browsers and the hub. ca.crt is embedded as the trust anchor those
+       clients install, not as a server-side client CA. */
+    cfg.port_secure = CONFIG_MONITOR_HTTPS_PORT;
+    cfg.servercert = board_crt_start;
+    cfg.servercert_len = (size_t)(board_crt_end - board_crt_start);
+    cfg.prvtkey_pem = board_key_start;
+    cfg.prvtkey_len = (size_t)(board_key_end - board_key_start);
+    cfg.httpd.max_open_sockets = 4;
+    cfg.httpd.lru_purge_enable = true;
+    cfg.httpd.recv_wait_timeout = 20;
+    cfg.httpd.send_wait_timeout = 20;
+    cfg.httpd.stack_size = 8192;
+    cfg.httpd.uri_match_fn = httpd_uri_match_wildcard;
+
+    esp_err_t err = httpd_ssl_start(&s_server, &cfg);
     if (err != ESP_OK) {
         s_server = NULL;
-        ESP_LOGE(TAG, "httpd_start failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "httpd_ssl_start failed: %s", esp_err_to_name(err));
         return err;
     }
 
@@ -519,9 +567,17 @@ esp_err_t http_service_start(void)
     httpd_register_uri_handler(s_server, &api_uri);
     httpd_register_uri_handler(s_server, &ota_uri);
 
-    ESP_LOGI(TAG, "serving http://<board-ip>:%d/ (dashboard, /api/metrics, /update)",
-             CONFIG_MONITOR_HTTP_PORT);
+    ESP_LOGI(TAG, "serving https://<board-ip>:%d/ (dashboard, /api/metrics, /update)",
+             CONFIG_MONITOR_HTTPS_PORT);
     return ESP_OK;
+}
+
+void http_service_stop(void)
+{
+    if (s_server != NULL) {
+        httpd_ssl_stop(s_server);
+        s_server = NULL;
+    }
 }
 
 bool http_service_running(void)

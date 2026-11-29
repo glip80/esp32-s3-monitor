@@ -153,12 +153,20 @@ image never sits in RAM.
 ```sh
 make build
 make layout-check
-curl --data-binary @build/esp32_s3_monitor.bin https://<board-ip>/update
+curl --cacert backend/certs/ca.crt \
+  -H "X-Panel-Token: <panel-token>" \
+  --data-binary @build/esp32_s3_monitor.bin https://<board-ip>/update
 ```
 
-or open `https://<board-ip>/` and pick the `.bin`. The board logs the slot it
-booted from, and `GET /api/metrics` reports `version`, `partition`, the slot
-that the next update would target, and the slot size.
+or open `https://<board-ip>/` and pick the `.bin` — the page prompts for the
+token on first load. The board logs the slot it booted from, and `GET /api/metrics`
+reports `version`, `partition`, the slot that the next update would target, and
+the slot size.
+
+The board presents a leaf signed by the local CA and requires the panel token
+(generated on the hub) on every route, so pass `--cacert` and the header. The
+same applies to `GET /api/metrics`; the browser page keeps the token in
+`sessionStorage` only.
 
 ## Hub compatibility
 
@@ -251,7 +259,9 @@ source ~/.espressif/tools/activate_idf_v5.5.6.sh
 cd <hermes-gadget-sdk>/firmware/esp32
 idf.py -B build-7c build
 od -An -tx1 -N1 build-7c/hermes_gadget.bin   # expect: e9
-curl --data-binary @build-7c/hermes_gadget.bin https://<board-ip>/update
+curl --cacert backend/certs/ca.crt \
+  -H "X-Panel-Token: <panel-token>" \
+  --data-binary @build-7c/hermes_gadget.bin https://<board-ip>/update
 ```
 
 To come back, invoke `gadget_action name=firmware.switch` on the gadget, then

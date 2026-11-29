@@ -25,6 +25,9 @@ extern "C" {
 /** @brief Start the server. Needs lwIP/netif up, so call it after Wi-Fi. */
 esp_err_t http_service_start(void);
 
+/** @brief Stop the TLS listener; safe to call when it was never started. */
+void http_service_stop(void);
+
 /** @brief True once the listener is accepting connections. */
 bool http_service_running(void);
 

@@ -169,19 +169,21 @@ config MONITOR_CAM_PERIOD_S
     range 5 300
     default 15
 
-config MONITOR_HTTP_ENABLE
-    bool "Serve the dashboard page, /api/metrics and /update over HTTP"
+config MONITOR_HTTPS_ENABLE
+    bool "Serve the dashboard page, /api/metrics and /update over HTTPS"
     default y
     help
-        Starts a small HTTP server once the link is up. The page shows the live
-        values and accepts a firmware .bin for an over-the-air update; no
-        authentication, so keep the board on a trusted network.
+        Starts a TLS server once the link is up, using the local CA and board
+        leaf embedded from main/net/certs/ at build time. Every route requires
+        the panel token in an X-Panel-Token header; generate the token on the
+        hub and store it on the board with `secret panel-token <value>` on the
+        serial console. An unset token refuses every caller, including the page.
 
-config MONITOR_HTTP_PORT
-    int "HTTP port"
-    depends on MONITOR_HTTP_ENABLE
+config MONITOR_HTTPS_PORT
+    int "HTTPS port"
+    depends on MONITOR_HTTPS_ENABLE
     range 1 65535
-    default 80
+    default 443
 
 choice MONITOR_EXPANDER_TYPE
     prompt "IO expander on the board"

@@ -46,7 +46,11 @@ help:
 	@echo "make erase          erase the whole flash"
 	@echo "make clean          remove build artefacts (keeps sdkconfig)"
 
-build:
+# certs first: tools/certs.sh reads the addresses from backend/.env (or its
+# defaults) and (re)installs the firmware copy under main/net/certs/. CMake
+# also bootstraps the bundle for a bare `idf.py build`, but only this path
+# honours an edited backend/.env before configure embeds the files.
+build: certs
 	@$(IDF) build
 
 flash:

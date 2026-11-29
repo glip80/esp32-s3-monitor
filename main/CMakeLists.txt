@@ -1,5 +1,34 @@
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
 
+# The board's TLS identity is generated, never committed: certs.sh reads the
+# addresses from backend/.env and writes ca.crt, board.crt and board.key into
+# net/certs/. `make build` runs it first (so those addresses are honoured), but
+# bootstrap it here too so a bare `idf.py build` cannot silently fall back to an
+# unauthenticated listener. Missing files are fatal, never a downgrade.
+# IDF includes this file a second time in script mode to scan requirements;
+# there CMAKE_SOURCE_DIR/CMAKE_CURRENT_SOURCE_DIR do not point at this project,
+# while CMAKE_CURRENT_LIST_DIR always points at main/.
+get_filename_component(MONITOR_PROJECT_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+set(MONITOR_CERT_DIR "${CMAKE_CURRENT_LIST_DIR}/net/certs")
+if(NOT EXISTS "${MONITOR_CERT_DIR}/board.key")
+    execute_process(
+        COMMAND "${MONITOR_PROJECT_DIR}/tools/certs.sh"
+        WORKING_DIRECTORY "${MONITOR_PROJECT_DIR}"
+        RESULT_VARIABLE certs_result
+        OUTPUT_VARIABLE certs_output
+        ERROR_VARIABLE certs_error
+    )
+    if(NOT certs_result EQUAL 0)
+        message(FATAL_ERROR "board certificate bootstrap failed (${certs_result}): ${certs_error}")
+    endif()
+endif()
+foreach(cert ca.crt board.crt board.key)
+    if(NOT EXISTS "${MONITOR_CERT_DIR}/${cert}")
+        message(FATAL_ERROR
+            "missing ${MONITOR_CERT_DIR}/${cert}: run tools/certs.sh; refusing to build without the board's TLS bundle")
+    endif()
+endforeach()
+
 idf_component_register(
     SRCS
         "main.c"
@@ -39,6 +68,10 @@ idf_component_register(
         "ui/ui_ai.c"
         "ui/lv_mem_psram.c"
     INCLUDE_DIRS "." "bsp" "net" "ui" "${CMAKE_BINARY_DIR}/generated"
+    EMBED_TXTFILES
+        "net/certs/ca.crt"
+        "net/certs/board.crt"
+        "net/certs/board.key"
     REQUIRES
         driver
         esp_lcd
@@ -49,6 +82,7 @@ idf_component_register(
         esp_http_client
         mbedtls
         esp_http_server
+        esp_https_server
         app_update
         bootloader_support
         json

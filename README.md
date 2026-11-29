@@ -206,7 +206,11 @@ make monitor        # Ctrl+] to quit
 ```
 
 The Makefile re-sources `~/.espressif/tools/activate_idf_v5.5.6.sh` itself, so
-it works from a shell with no environment set up.
+it works from a shell with no environment set up. `make build` first runs
+`tools/certs.sh`, which mints `main/net/certs/` from the addresses in
+`backend/.env`; CMake bootstraps the same bundle for a bare `idf.py build` and
+fails the configure step if the key or certificates are missing, so the board
+never falls back to an unauthenticated listener.
 
 ### Which USB port to use
 
