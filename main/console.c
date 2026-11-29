@@ -250,6 +250,21 @@ static void cmd_switch(void)
         return;
     }
 
+    /* find_first() also succeeds for a present but unwritten slot. Read the
+       app descriptor before set-boot so an empty target fails safely here. */
+    uint8_t first_byte = 0;
+    const esp_err_t read_err = esp_partition_read(target, 0, &first_byte, 1);
+    if (read_err != ESP_OK) {
+        console_printf("error: read %s partition: %s; nothing to switch to\r\n",
+                       label, esp_err_to_name(read_err));
+        return;
+    }
+    if (!ota_is_app_image_magic(first_byte)) {
+        console_printf("error: %s has no app image (magic 0x%02x); nothing to switch to\r\n",
+                       label, first_byte);
+        return;
+    }
+
     const esp_err_t err = esp_ota_set_boot_partition(target);
     if (err != ESP_OK) {
         console_printf("error: set boot partition: %s\r\n", esp_err_to_name(err));

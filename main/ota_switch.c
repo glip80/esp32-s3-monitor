@@ -10,3 +10,8 @@ int ota_other_slot(int running_slot)
     }
     return -1;
 }
+
+bool ota_is_app_image_magic(uint8_t first_byte)
+{
+    return first_byte == 0xE9u;
+}
